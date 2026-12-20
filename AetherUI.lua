@@ -47,6 +47,7 @@ local ROW = 32
 ----------------------------------------------------------------
 local function create(class, props, children)
 	local inst = Instance.new(class)
+	if inst:IsA("GuiButton") then inst.Selectable = false end
 	local parent = nil
 	for key, value in pairs(props or {}) do
 		if key == "Parent" then
@@ -75,10 +76,6 @@ local function set(inst, props, animate, time)
 	else
 		for key, value in pairs(props) do inst[key] = value end
 	end
-end
-
-local function corner(parent, radius)
-	return create("UICorner", { CornerRadius = UDim.new(0, radius), Parent = parent })
 end
 
 local function stroke(parent, color, transparency, thickness)
@@ -134,21 +131,67 @@ local function isPointer(input)
 end
 
 -- Arraste generico: began(input) pode retornar false para cancelar.
-local function bindDrag(handle, began, moved, ended)
+local pointerDown, pointerStart, pointerMoved = false, Vector2.zero, false
+UserInputService.InputBegan:Connect(function(input)
+	if isPointer(input) then
+		pointerDown = true
+		pointerMoved = false
+		pointerStart = Vector2.new(input.Position.X, input.Position.Y)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if pointerDown and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		if (Vector2.new(input.Position.X, input.Position.Y) - pointerStart).Magnitude > 8 then pointerMoved = true end
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if isPointer(input) then pointerDown = false end
+end)
+local function dragged() return pointerMoved end
+
+local function bindDrag(handle, began, moved, ended, intent)
 	handle.InputBegan:Connect(function(input)
 		if not isPointer(input) then return end
-		if began and began(input) == false then return end
+		local deferred = intent and input.UserInputType == Enum.UserInputType.Touch
+		local startPos = Vector2.new(input.Position.X, input.Position.Y)
+		local scroll = intent and handle:FindFirstAncestorOfClass("ScrollingFrame") or nil
+		local locked, active, cancelled = false, false, false
+		local function activate()
+			if began and began(input) == false then cancelled = true; return false end
+			active = true
+			if scroll then scroll.ScrollingEnabled = false; locked = true end
+			return true
+		end
+		if not deferred and not activate() then return end
 		local moveConn, endConn
 		local function stop()
 			if moveConn then moveConn:Disconnect(); moveConn = nil end
 			if endConn then endConn:Disconnect(); endConn = nil end
+			if locked and scroll then scroll.ScrollingEnabled = true end
+			if cancelled then return end
+			if not active then
+				if began and began(input) == false then return end
+			end
 			if ended then ended(input) end
 		end
 		moveConn = UserInputService.InputChanged:Connect(function(changed)
 			local isSame = changed == input
 				or (input.UserInputType == Enum.UserInputType.MouseButton1
 					and changed.UserInputType == Enum.UserInputType.MouseMovement)
-			if isSame then moved(Vector2.new(changed.Position.X, changed.Position.Y)) end
+			if not isSame or cancelled then return end
+			local pos = Vector2.new(changed.Position.X, changed.Position.Y)
+			if not active then
+				local delta = pos - startPos
+				if math.abs(delta.X) >= 6 and math.abs(delta.X) > math.abs(delta.Y) then
+					if not activate() then return end
+				elseif math.abs(delta.Y) >= 6 then
+					cancelled = true
+					return
+				else
+					return
+				end
+			end
+			moved(pos)
 		end)
 		endConn = input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then stop() end
@@ -169,7 +212,6 @@ local function makeChevron(parent, position, transparency)
 			Size = UDim2.fromOffset(7, 2), Rotation = spec[2], BorderSizePixel = 0,
 			BackgroundColor3 = WHITE, BackgroundTransparency = transparency, Parent = holder,
 		})
-		corner(arm, 1)
 		arms[i] = arm
 	end
 	return holder, arms
@@ -285,7 +327,6 @@ function AetherUI.Notify(first, second)
 		BackgroundColor3 = Theme.Base, BackgroundTransparency = 0.2,
 		GroupTransparency = 1, Parent = notifyHolder,
 	})
-	corner(toast, 8)
 	stroke(toast, WHITE, 0.88)
 	local scale = create("UIScale", { Scale = 0.92, Parent = toast })
 	create("Frame", {
@@ -359,7 +400,6 @@ local function newRow(tab, class, name, height)
 		row.AutoButtonColor = false
 		row.Text = ""
 	end
-	corner(row, 6)
 	local st = stroke(row, WHITE, 0.95)
 	return row, st
 end
@@ -408,7 +448,7 @@ local function decorate(tab, config, object, kind, name, saveable, live)
 				win._loading = true
 				pcall(function() object:Set(restored, true) end)
 				win._loading = false
-				if not sameValue(before, object:Get()) and object._emit then
+				if object._emit then
 					win:_queueEmit(object._emit)
 				end
 			end
@@ -433,7 +473,6 @@ function Tab:AddSection(config)
 		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 2), Size = UDim2.fromOffset(2, 11),
 		BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = holder,
 	})
-	corner(bar, 1)
 	table.insert(win._painters, function() bar.BackgroundColor3 = Theme.Accent end)
 	local label = create("TextLabel", {
 		Position = UDim2.fromOffset(10, 2), Size = UDim2.new(1, -10, 1, 0), BackgroundTransparency = 1,
@@ -478,6 +517,7 @@ function Tab:AddButton(config)
 	hoverRow(row, row)
 	self:_index("Botao", name, row)
 	row.MouseButton1Click:Connect(function()
+		if dragged() then return end
 		st.Color = Theme.Accent
 		st.Transparency = 0.15
 		tween(st, 0.4, { Transparency = 0.9, Color = WHITE })
@@ -504,12 +544,10 @@ function Tab:AddToggle(config)
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(34, 18),
 		BackgroundColor3 = WHITE, BackgroundTransparency = 0.82, BorderSizePixel = 0, Parent = row,
 	})
-	corner(track, 9)
 	local knob = create("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(12, 12),
 		BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = track,
 	})
-	corner(knob, 6)
 
 	local function paint(animate)
 		set(track, { BackgroundColor3 = state and Theme.Accent or WHITE, BackgroundTransparency = state and 0.1 or 0.82 }, animate)
@@ -536,7 +574,7 @@ function Tab:AddToggle(config)
 	function object:Toggle(silent) object:Set(not state, silent) end
 	function object:SetText(value) row:FindFirstChildOfClass("TextLabel").Text = tostring(value) end
 	function object:Destroy() row:Destroy() end
-	row.MouseButton1Click:Connect(function() object:Set(not state) end)
+	row.MouseButton1Click:Connect(function() if dragged() then return end object:Set(not state) end)
 	return decorate(self, config, object, "Toggle", name, true, {
 		CurrentValue = function() return state end,
 	})
@@ -573,16 +611,13 @@ function Tab:AddSlider(config)
 		Position = UDim2.new(0, 12, 0, 34), Size = UDim2.new(1, -24, 0, 4),
 		BackgroundColor3 = WHITE, BackgroundTransparency = 0.82, BorderSizePixel = 0, Parent = row,
 	})
-	corner(track, 2)
 	local fill = create("Frame", {
 		Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = track,
 	})
-	corner(fill, 2)
 	local knob = create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(10, 10),
 		BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = track,
 	})
-	corner(knob, 5)
 	local hit = create("TextButton", {
 		Position = UDim2.new(0, 6, 0, 22), Size = UDim2.new(1, -12, 0, 26),
 		BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = row,
@@ -622,7 +657,7 @@ function Tab:AddSlider(config)
 		fromPointer(Vector2.new(input.Position.X, input.Position.Y))
 	end, fromPointer, function()
 		tween(knob, 0.14, { Size = UDim2.fromOffset(10, 10) })
-	end)
+	end, true)
 	return decorate(self, config, object, "Slider", name, true, {
 		CurrentValue = function() return value end,
 	})
@@ -738,16 +773,15 @@ function Tab:_dropdown(config, multi, tableCallback)
 				Font = Theme.Font, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
 				TextTruncate = Enum.TextTruncate.AtEnd, Parent = body,
 			})
-			corner(button, 5)
 			padding(button, 10, 0, 22, 0)
 			local dot = create("Frame", {
 				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 12, 0.5, 0), Size = UDim2.fromOffset(6, 6),
 				BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Visible = false, Parent = button,
 			})
-			corner(dot, 3)
 			button.MouseEnter:Connect(function() tween(button, 0.1, { BackgroundTransparency = 0.94 }) end)
 			button.MouseLeave:Connect(function() tween(button, 0.14, { BackgroundTransparency = 1 }) end)
 			button.MouseButton1Click:Connect(function()
+				if dragged() then return end
 				if multi then
 					if chosen[option] then chosen[option] = nil else chosen[option] = true end
 					changed(false)
@@ -805,6 +839,7 @@ function Tab:_dropdown(config, multi, tableCallback)
 	object.SetOptions = object.Refresh
 	function object:Destroy() row:Destroy() end
 	head.MouseButton1Click:Connect(function()
+		if dragged() then return end
 		if open then object:Close() else object:Open() end
 	end)
 	hoverRow(head, row)
@@ -871,22 +906,19 @@ function Tab:AddRadioGroup(config)
 				Font = Theme.Font, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
 				TextTruncate = Enum.TextTruncate.AtEnd, Parent = holder,
 			})
-			corner(button, 5)
 			padding(button, 30, 0, 8, 0)
 			local circle = create("Frame", {
 				AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -20, 0.5, 0), Size = UDim2.fromOffset(12, 12),
 				BackgroundTransparency = 1, Parent = button,
 			})
-			corner(circle, 6)
 			local ring = stroke(circle, WHITE, 0.6, 1.5)
 			local dot = create("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(6, 6),
 				BackgroundColor3 = Theme.Accent, BackgroundTransparency = 1, BorderSizePixel = 0, Parent = circle,
 			})
-			corner(dot, 3)
 			button.MouseEnter:Connect(function() tween(button, 0.1, { BackgroundTransparency = 0.94 }) end)
 			button.MouseLeave:Connect(function() tween(button, 0.14, { BackgroundTransparency = 1 }) end)
-			button.MouseButton1Click:Connect(function() object:Set(option) end)
+			button.MouseButton1Click:Connect(function() if dragged() then return end object:Set(option) end)
 			entries[i] = { button = button, ring = ring, dot = dot }
 		end
 		row.Size = UDim2.new(1, 0, 0, ROW + #options * 28 + 6)
@@ -950,31 +982,25 @@ function Tab:AddColorPicker(config)
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(28, 16),
 		BackgroundColor3 = start, BorderSizePixel = 0, Parent = head,
 	})
-	corner(swatch, 4)
 	stroke(swatch, WHITE, 0.6)
 
 	local sv = create("TextButton", {
 		Position = UDim2.fromOffset(12, ROW + 8), Size = UDim2.new(1, -24, 0, 110),
 		BackgroundColor3 = Color3.fromHSV(h, 1, 1), Text = "", AutoButtonColor = false, BorderSizePixel = 0, Parent = row,
 	})
-	corner(sv, 4)
 	local whiteLayer = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = sv })
-	corner(whiteLayer, 4)
 	create("UIGradient", { Transparency = NumberSequence.new(0, 1), Parent = whiteLayer })
 	local blackLayer = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, BorderSizePixel = 0, Parent = sv })
-	corner(blackLayer, 4)
 	create("UIGradient", { Rotation = 90, Transparency = NumberSequence.new(1, 0), Parent = blackLayer })
 	local svCursor = create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(10, 10), BackgroundTransparency = 1, Parent = sv,
 	})
-	corner(svCursor, 5)
 	stroke(svCursor, WHITE, 0, 2)
 
 	local hue = create("TextButton", {
 		Position = UDim2.fromOffset(12, ROW + 8 + 110 + 8), Size = UDim2.new(1, -24, 0, 12),
 		BackgroundColor3 = WHITE, Text = "", AutoButtonColor = false, BorderSizePixel = 0, Parent = row,
 	})
-	corner(hue, 6)
 	local stops = {}
 	for i = 0, 6 do table.insert(stops, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6 == 1 and 0.9999 or i / 6, 1, 1))) end
 	create("UIGradient", { Color = ColorSequence.new(stops), Parent = hue })
@@ -982,8 +1008,7 @@ function Tab:AddColorPicker(config)
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(6, 16),
 		BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = hue,
 	})
-	corner(hueCursor, 3)
-	stroke(hueCursor, BLACK, 0.6)
+	stroke(hueCursor, WHITE, 0.6)
 
 	local hex = create("TextLabel", {
 		Position = UDim2.fromOffset(12, ROW + 8 + 110 + 8 + 12 + 8), Size = UDim2.new(1, -24, 0, 18),
@@ -1024,14 +1049,14 @@ function Tab:AddColorPicker(config)
 		s = math.clamp((p.X - sv.AbsolutePosition.X) / math.max(sv.AbsoluteSize.X, 1), 0, 1)
 		v = 1 - math.clamp((p.Y - sv.AbsolutePosition.Y) / math.max(sv.AbsoluteSize.Y, 1), 0, 1)
 		changed(false)
-	end)
+	end, true)
 	bindDrag(hue, function(input)
 		h = math.clamp((input.Position.X - hue.AbsolutePosition.X) / math.max(hue.AbsoluteSize.X, 1), 0, 1)
 		changed(false)
 	end, function(p)
 		h = math.clamp((p.X - hue.AbsolutePosition.X) / math.max(hue.AbsoluteSize.X, 1), 0, 1)
 		changed(false)
-	end)
+	end, true)
 
 	function object:Get() return current() end
 	function object:Set(color, silent)
@@ -1046,6 +1071,7 @@ function Tab:AddColorPicker(config)
 	function object:IsOpen() return open end
 	function object:Destroy() row:Destroy() end
 	head.MouseButton1Click:Connect(function()
+		if dragged() then return end
 		if open then object:Close() else object:Open() end
 	end)
 	hoverRow(head, row)
@@ -1116,8 +1142,8 @@ end
 function Tab:_paint(animate)
 	local active = self._window._active == self
 	set(self._button, {
-		BackgroundColor3 = active and Theme.Accent or Theme.Base,
-		BackgroundTransparency = active and 0.7 or 0.5,
+		BackgroundColor3 = active and Theme.Accent or WHITE,
+		BackgroundTransparency = active and 0.7 or 0.88,
 		TextTransparency = active and 0 or 0.4,
 	}, animate)
 	set(self._stroke, { Color = active and Theme.Accent or WHITE, Transparency = active and 0.45 or 0.95 }, animate)
@@ -1160,11 +1186,10 @@ function Window:AddTab(name, icon)
 
 	local hasIcon = (typeof(icon) == "number") or (typeof(icon) == "string" and (icon:find("rbxassetid") or icon:find("http")))
 	local button = create("TextButton", {
-		Name = name, LayoutOrder = index, Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = Theme.Base,
-		BackgroundTransparency = 0.5, AutoButtonColor = false, Text = name, TextColor3 = WHITE, TextTransparency = 0.4,
+		Name = name, LayoutOrder = index, Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = WHITE,
+		BackgroundTransparency = 0.88, AutoButtonColor = false, Text = name, TextColor3 = WHITE, TextTransparency = 0.4,
 		Font = Theme.Font, TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd, Parent = col,
 	})
-	corner(button, 6)
 	tab._stroke = stroke(button, WHITE, 0.95)
 	padding(button, hasIcon and 22 or 6, 0, 6, 0)
 	if hasIcon then
@@ -1195,7 +1220,7 @@ function Window:AddTab(name, icon)
 	table.insert(self._painters, function() tab._scroll.ScrollBarImageColor3 = Theme.Accent end)
 
 	button.MouseEnter:Connect(function()
-		if self._active ~= tab then tween(button, 0.12, { BackgroundTransparency = 0.35, TextTransparency = 0.15 }) end
+		if self._active ~= tab then tween(button, 0.12, { BackgroundTransparency = 0.8, TextTransparency = 0.15 }) end
 	end)
 	button.MouseLeave:Connect(function()
 		if self._active ~= tab then tab:_paint(true) end
@@ -1216,7 +1241,6 @@ local function flash(instance)
 		Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.65,
 		BorderSizePixel = 0, ZIndex = 20, Parent = instance,
 	})
-	corner(overlay, 6)
 	tween(overlay, 0.9, { BackgroundTransparency = 1 })
 	task.delay(0.95, function() overlay:Destroy() end)
 end
@@ -1263,7 +1287,6 @@ function Window:_search(query)
 			LayoutOrder = i, Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = WHITE, BackgroundTransparency = 0.94,
 			AutoButtonColor = false, Text = "", Parent = self._results,
 		})
-		corner(button, 6)
 		stroke(button, WHITE, 0.9)
 		create("TextLabel", {
 			Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -24, 0, 18), BackgroundTransparency = 1,
@@ -1277,7 +1300,7 @@ function Window:_search(query)
 		})
 		button.MouseEnter:Connect(function() tween(button, 0.1, { BackgroundTransparency = 0.9 }) end)
 		button.MouseLeave:Connect(function() tween(button, 0.14, { BackgroundTransparency = 0.94 }) end)
-		button.MouseButton1Click:Connect(function() self:_goTo(match.item, match.tab) end)
+		button.MouseButton1Click:Connect(function() if dragged() then return end self:_goTo(match.item, match.tab) end)
 	end
 	if count == 0 then
 		create("TextLabel", {
@@ -1592,7 +1615,6 @@ local function buildWindow(config)
 		Name = "Panel", Position = UDim2.fromOffset(m + tabW + gap, m), Size = UDim2.fromOffset(panelW, panelH),
 		BackgroundColor3 = Theme.Base, BackgroundTransparency = 0.15, Parent = root,
 	})
-	corner(panel, 12)
 	local winStroke = stroke(panel, Theme.Accent, 0.6)
 	table.insert(self._painters, function() winStroke.Color = Theme.Accent end)
 
@@ -1607,7 +1629,6 @@ local function buildWindow(config)
 		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 14, 0.5, 0), Size = UDim2.fromOffset(6, 6),
 		BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = top,
 	})
-	corner(titleDot, 3)
 	table.insert(self._painters, function() titleDot.BackgroundColor3 = Theme.Accent end)
 	self._titleLabel = create("TextLabel", {
 		Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -(72 + searchWidth + 28 + 8), 1, 0),
@@ -1619,17 +1640,14 @@ local function buildWindow(config)
 		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -72, 0.5, 0), Size = UDim2.fromOffset(searchWidth, 24),
 		BackgroundColor3 = WHITE, BackgroundTransparency = 0.93, Parent = top,
 	})
-	corner(searchFrame, 12)
 	local searchStroke = stroke(searchFrame, WHITE, 0.94)
 	local lens = create("Frame", { Position = UDim2.fromOffset(9, 6), Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, Parent = searchFrame })
 	local lensRing = create("Frame", { Size = UDim2.fromOffset(8, 8), BackgroundTransparency = 1, Parent = lens })
-	corner(lensRing, 4)
 	stroke(lensRing, WHITE, 0.4, 1.5)
 	local lensHandle = create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(9.5, 9.5), Size = UDim2.fromOffset(5, 2),
 		Rotation = 45, BackgroundColor3 = WHITE, BackgroundTransparency = 0.4, BorderSizePixel = 0, Parent = lens,
 	})
-	corner(lensHandle, 1)
 	local searchBox = create("TextBox", {
 		Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -34, 1, 0), BackgroundTransparency = 1, Text = "",
 		PlaceholderText = "Pesquisar", PlaceholderColor3 = Color3.fromRGB(150, 150, 155), TextColor3 = WHITE,
@@ -1645,7 +1663,6 @@ local function buildWindow(config)
 			AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, offsetX, 0.5, 0), Size = UDim2.fromOffset(26, 26),
 			BackgroundColor3 = WHITE, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = top,
 		})
-		corner(button, 13)
 		return button
 	end
 	local minimizeButton = barButton(-36)
@@ -1689,17 +1706,16 @@ local function buildWindow(config)
 	-- Bolinha (janela minimizada)
 	local ball = create("TextButton", {
 		Name = "Ball", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(46, 46),
-		BackgroundColor3 = Theme.Base, BackgroundTransparency = 0.3, AutoButtonColor = false,
+		BackgroundColor3 = WHITE, BackgroundTransparency = 0.85, AutoButtonColor = false,
 		Text = string.upper(string.sub(self._title, 1, 1)), TextColor3 = WHITE, Font = Theme.FontBold, TextSize = 18,
 		Visible = false, Parent = gui,
 	})
-	corner(ball, 23)
 	local ballStroke = stroke(ball, Theme.Accent, 0.25, 2)
 	self._ball = ball
 	self._ballScale = create("UIScale", { Scale = 0, Parent = ball })
 	table.insert(self._painters, function() ballStroke.Color = Theme.Accent end)
-	ball.MouseEnter:Connect(function() tween(ball, 0.12, { BackgroundTransparency = 0.15 }) end)
-	ball.MouseLeave:Connect(function() tween(ball, 0.16, { BackgroundTransparency = 0.3 }) end)
+	ball.MouseEnter:Connect(function() tween(ball, 0.12, { BackgroundTransparency = 0.7 }) end)
+	ball.MouseLeave:Connect(function() tween(ball, 0.16, { BackgroundTransparency = 0.85 }) end)
 
 	local ballStart, ballOrigin, ballMoved = nil, nil, false
 	bindDrag(ball, function(input)
@@ -1748,6 +1764,8 @@ local function buildWindow(config)
 			self._pending = typeof(data.Flags) == "table" and data.Flags or data
 		end
 	end
+
+	if self._autosave then task.delay(1, function() if not self._destroyed then self:_dirty() end end) end
 
 	-- Animacao de abertura
 	tween(win, 0.26, { GroupTransparency = 0 })
