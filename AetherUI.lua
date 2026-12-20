@@ -1,5 +1,5 @@
 --[[
-	AetherUI v4.1.0 - Aether Hub (estilo vermelho / painel escuro)
+	AetherUI v4.2.0 - Aether Hub (estilo vermelho / painel escuro)
 
 	Layout: painel central (barra de titulo vermelha, X, busca embaixo, canto de redimensionar) com as abas FORA do painel,
 	alternando de lado: aba 1 esquerda, aba 2 direita, aba 3 esquerda (abaixo da 1), e assim por diante.
@@ -24,7 +24,7 @@ local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 
-local AetherUI = { Version = "4.1.0", Flags = {}, NotificationsEnabled = true }
+local AetherUI = { Version = "4.2.0", Flags = {}, NotificationsEnabled = true }
 
 local Window = {}
 Window.__index = Window
@@ -51,10 +51,16 @@ local ROWT, ROWH = 0.55, 0.42 -- transparencia das linhas (normal / hover)
 -- Gradientes derivados da cor de destaque (acompanham AetherUI.SetAccent)
 local function accentTop() return Theme.Accent:Lerp(WHITE, 0.16) end
 local function accentBot() return Theme.Accent:Lerp(BLACK, 0.12) end
-local Gradients = setmetatable({}, { __mode = "k" })
+-- Gradientes de destaque levam o atributo "AetherAccent"; ao trocar a cor varremos as janelas.
+-- (Nada de tabela fraca: o wrapper Lua de uma Instance pode ser coletado e o registro esvaziaria.)
 local function refreshGradients()
-	for g in pairs(Gradients) do
-		if g.Parent then g.Color = ColorSequence.new(accentTop(), accentBot()) end
+	local colors = ColorSequence.new(accentTop(), accentBot())
+	for _, win in ipairs(Windows) do
+		if win._gui then
+			for _, d in ipairs(win._gui:GetDescendants()) do
+				if d:IsA("UIGradient") and d:GetAttribute("AetherAccent") then d.Color = colors end
+			end
+		end
 	end
 end
 
@@ -139,7 +145,7 @@ local function redGradient(parent, top, bottom)
 		Rotation = 90, Parent = parent,
 		Color = ColorSequence.new(top or accentTop(), bottom or accentBot()),
 	})
-	if not top and not bottom then Gradients[g] = true end
+	if not top and not bottom then g:SetAttribute("AetherAccent", true) end
 	return g
 end
 
@@ -526,6 +532,12 @@ function Tab:AddSection(config)
 	end
 	text = tostring(text or "Secao")
 	local win = self._window
+	-- estado recolhido/expandido da secao entra no arquivo de configuracao
+	local secFlag = "Section/" .. self._name .. "/" .. text
+	win._flagCount[secFlag] = (win._flagCount[secFlag] or 0) + 1
+	if win._flagCount[secFlag] > 1 then secFlag = secFlag .. "#" .. win._flagCount[secFlag] end
+	local savedOpen = win._pending and win._pending[secFlag]
+	if typeof(savedOpen) == "boolean" then startOpen = savedOpen end
 	local holder = create("TextButton", {
 		Name = "Section", LayoutOrder = self:_next(), Size = UDim2.new(1, 0, 0, 30),
 		BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -557,9 +569,15 @@ function Tab:AddSection(config)
 	end
 	chevron.Rotation = startOpen and 0 or -90
 	self._section = sec
+	win.Flags[secFlag] = {
+		Type = "State",
+		Get = function() return sec.open end,
+		Set = function(_, value) sec.set(value ~= false, false) end,
+	}
 	holder.MouseButton1Click:Connect(function()
 		if dragged() then return end
 		sec.set(not sec.open, true)
+		win:_dirty()
 	end)
 	local object = { Instance = holder }
 	function object:Set(value) label.Text = tostring(value) end
@@ -1468,7 +1486,7 @@ end
 function Window:Minimize()
 	if self._state ~= "Open" then return end
 	self._state = "Minimized"
-	self:_dirty()
+	self:_saveNow()
 	self._token = self._token + 1
 	local token = self._token
 	if not self._ballPos then
@@ -1490,7 +1508,7 @@ end
 function Window:Restore()
 	if self._state ~= "Minimized" then return end
 	self._state = "Open"
-	self:_dirty()
+	self:_saveNow()
 	self._token = self._token + 1
 	local token = self._token
 	if not self._hud then tween(self._ballScale, 0.14, { Scale = 0 }) end
@@ -1609,6 +1627,13 @@ function Window:_dirty()
 		self._saveQueued = false
 		if not self._destroyed then pcall(function() self:SaveConfig() end) end
 	end)
+end
+
+-- Salva agora (sem debounce): usado em minimizar/restaurar, para nao perder o estado se o jogo fechar.
+function Window:_saveNow()
+	if not self._autosave or self._destroyed or self._loading then return end
+	self._saveQueued = false
+	pcall(function() self:SaveConfig() end)
 end
 
 function Window:ExportConfig(asTable)
@@ -1770,11 +1795,11 @@ function AetherUI.SetAntiAFK(first, second)
 	local function touch() AntiAFK.LastInput = os.clock() end
 	table.insert(AntiAFK.Conns, UserInputService.InputBegan:Connect(touch))
 	table.insert(AntiAFK.Conns, UserInputService.InputChanged:Connect(touch))
-	-- Reforco: o kick por inatividade e aos 20 min; se o Idled nao agiu em 15 min sem input, pulsa.
+	-- Reforco: o kick por inatividade do Roblox e aos 20 min; se o Idled nao agiu em 10 min sem input, pulsa.
 	task.spawn(function()
 		while AntiAFK.Enabled and AntiAFK.Token == token do
 			task.wait(30)
-			if AntiAFK.Enabled and AntiAFK.Token == token and os.clock() - AntiAFK.LastInput > 15 * 60 then
+			if AntiAFK.Enabled and AntiAFK.Token == token and os.clock() - AntiAFK.LastInput > 10 * 60 then
 				afkPulse()
 				AntiAFK.LastInput = os.clock()
 			end
@@ -1847,18 +1872,264 @@ local function installAntiKick()
 	return true
 end
 
+-- Script recarregado depois de teleportar (reentrada do Anti-Kick e JOIN de servidor).
+-- O executor nao guarda o script sozinho: passe a fonte em CreateWindow({ ReloadScript = "..." })
+-- ou AetherUI.SetReloadScript("..."). Sem isso, a reentrada ocorre mas o script nao volta sozinho.
+local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
+
+local Reload = { Script = nil, Queued = false }
+function AetherUI.SetReloadScript(first, second)
+	if first == AetherUI then first = second end
+	Reload.Script = (typeof(first) == "string" and first ~= "") and first or nil
+	Reload.Queued = false
+end
+
+local function queueReload()
+	if not Reload.Script or Reload.Queued then return end
+	local q = envFn("queue_on_teleport")
+	if not q and typeof(syn) == "table" and typeof(syn.queue_on_teleport) == "function" then q = syn.queue_on_teleport end
+	if q and pcall(q, Reload.Script) then Reload.Queued = true end
+end
+
+local Hop = { Busy = false, SuppressUntil = 0 }
+
+local function teleportTo(jobId, suppressRejoin)
+	queueReload()
+	if suppressRejoin then Hop.SuppressUntil = os.clock() + 25 end
+	local player = Players.LocalPlayer
+	if jobId then
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, player)
+	else
+		TeleportService:Teleport(game.PlaceId, player)
+	end
+end
+
+local function notify(title, text, duration)
+	AetherUI.Notify({ Title = title, Content = text, Duration = duration or 4 })
+end
+
+-- Reentrada: quando o cliente e desconectado/kickado (prompt de erro), teleporta de volta ao jogo.
+local Rejoin = { Conns = {}, Attempts = {}, Active = false, Token = 0 }
+
+local function triggerRejoin()
+	if not AntiKick.Enabled or Rejoin.Active then return end
+	if os.clock() < Hop.SuppressUntil then return end -- erro vindo do nosso proprio JOIN
+	local now = os.clock()
+	local recent = {}
+	for _, t in ipairs(Rejoin.Attempts) do
+		if now - t < 600 then table.insert(recent, t) end
+	end
+	Rejoin.Attempts = recent
+	if #recent >= 5 then
+		task.defer(notify, "Anti-Kick", "Limite de 5 reentradas em 10 min atingido.", 5)
+		return
+	end
+	table.insert(Rejoin.Attempts, now)
+	Rejoin.Active = true
+	task.spawn(function()
+		notify("Anti-Kick", "Desconectado. Reentrando...", 4)
+		task.wait(1.5)
+		local ok, err = pcall(teleportTo, nil, false)
+		if not ok then warn("[AetherUI] Anti-Kick: falha ao reentrar: " .. tostring(err)) end
+		task.wait(10)
+		Rejoin.Active = false
+	end)
+end
+
+local function disconnectRejoin()
+	Rejoin.Token = Rejoin.Token + 1
+	for _, c in ipairs(Rejoin.Conns) do c:Disconnect() end
+	Rejoin.Conns = {}
+end
+
+local function connectRejoin()
+	disconnectRejoin()
+	local token = Rejoin.Token
+	pcall(function()
+		table.insert(Rejoin.Conns, GuiService.ErrorMessageChanged:Connect(function(msg)
+			if typeof(msg) ~= "string" or msg == "" then
+				local okMsg, current = pcall(function() return GuiService:GetErrorMessage() end)
+				msg = okMsg and current or ""
+			end
+			if msg ~= "" then triggerRejoin() end
+		end))
+	end)
+	task.spawn(function()
+		local ok, overlay = pcall(function()
+			return game:GetService("CoreGui"):WaitForChild("RobloxPromptGui", 10):WaitForChild("promptOverlay", 10)
+		end)
+		if ok and overlay and Rejoin.Token == token then
+			table.insert(Rejoin.Conns, overlay.ChildAdded:Connect(function(child)
+				if child.Name == "ErrorPrompt" then triggerRejoin() end
+			end))
+		end
+	end)
+end
+
+-- Retorna ok, nota. ok=false so se nem a reentrada puder ser ativada; nota = aviso sobre o bloqueio local.
 function AetherUI.SetAntiKick(first, second)
 	if first == AetherUI then first = second end
 	local on = first == true
+	local note = nil
 	if on and not AntiKick.Installed then
 		local ok, why = installAntiKick()
-		if not ok then AntiKick.Enabled = false; return false, why end
+		if not ok then note = why end
 	end
 	AntiKick.Enabled = on -- os hooks ficam instalados; desligado, so repassam a chamada original
-	return true
+	if on then connectRejoin() else disconnectRejoin() end
+	return true, note
 end
 function AetherUI.GetAntiKick() return AntiKick.Enabled end
 function AetherUI.GetAntiKickBlocked() return AntiKick.Blocked end
+
+----------------------------------------------------------------
+-- Server: JOIN em servidor de menor ping e/ou mais vazio
+----------------------------------------------------------------
+local function httpGet(url)
+	local ok, body = pcall(function() return game:HttpGet(url) end)
+	if ok and typeof(body) == "string" and body ~= "" then return body end
+	local reqFn = envFn("request") or envFn("http_request")
+	if not reqFn and typeof(syn) == "table" and typeof(syn.request) == "function" then reqFn = syn.request end
+	if reqFn then
+		local ok2, res = pcall(reqFn, { Url = url, Method = "GET" })
+		if ok2 and typeof(res) == "table" then
+			if res.StatusCode == 429 then return nil, "limite de requisicoes (429)" end
+			if typeof(res.Body) == "string" and res.Body ~= "" then return res.Body end
+		end
+	end
+	return nil, "HttpGet/request indisponivel ou falhou"
+end
+
+local function fetchServers(order, maxPages)
+	local list, cursor = {}, nil
+	for _ = 1, maxPages do
+		local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId)
+			.. "/servers/Public?sortOrder=" .. order .. "&excludeFullGames=true&limit=100"
+		if cursor then url = url .. "&cursor=" .. HttpService:UrlEncode(cursor) end
+		local body, err
+		for attempt = 1, 3 do
+			body, err = httpGet(url)
+			if body then break end
+			task.wait(2 * attempt)
+		end
+		if not body then
+			if #list > 0 then break end
+			return nil, err
+		end
+		local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+		if not ok or typeof(data) ~= "table" or typeof(data.data) ~= "table" then
+			if #list > 0 then break end
+			return nil, "resposta invalida da API de servidores"
+		end
+		for _, s in ipairs(data.data) do table.insert(list, s) end
+		cursor = data.nextPageCursor
+		if typeof(cursor) ~= "string" or cursor == "" then break end
+		task.wait(0.35)
+	end
+	return list
+end
+
+local function pingOf(s) return typeof(s.ping) == "number" and s.ping or math.huge end
+
+-- Devolve candidatos em ordem de preferencia. Nunca inclui o servidor atual, lotados ou vazios.
+local function rankServers(list, lowPing, empty)
+	local pool = {}
+	for _, s in ipairs(list) do
+		if typeof(s) == "table" and typeof(s.id) == "string" and s.id ~= game.JobId
+			and typeof(s.playing) == "number" and typeof(s.maxPlayers) == "number"
+			and s.playing >= 1 and s.playing < s.maxPlayers then
+			table.insert(pool, s)
+		end
+	end
+	local function byPlayers(a, b)
+		if a.playing ~= b.playing then return a.playing < b.playing end
+		return pingOf(a) < pingOf(b)
+	end
+	if empty and not lowPing then
+		table.sort(pool, byPlayers) -- so os jogadores contam; ping so desempata
+		return pool
+	end
+	if lowPing and not empty then
+		-- nao lotado e nao vazio: prefere >=80% de ocupacao, depois >=50%, >=25% e por fim qualquer um
+		local out, used = {}, {}
+		for _, minFill in ipairs({ 0.8, 0.5, 0.25, 0 }) do
+			local tier = {}
+			for _, s in ipairs(pool) do
+				if not used[s] and s.playing / s.maxPlayers >= minFill then
+					table.insert(tier, s)
+					used[s] = true
+				end
+			end
+			table.sort(tier, function(a, b) return pingOf(a) < pingOf(b) end)
+			for _, s in ipairs(tier) do table.insert(out, s) end
+		end
+		return out
+	end
+	-- os dois: entre o quarto mais vazio dos servidores (minimo 5), o de menor ping
+	table.sort(pool, byPlayers)
+	local take = math.min(#pool, math.max(5, math.ceil(#pool * 0.25)))
+	local top, rest = {}, {}
+	for i, s in ipairs(pool) do
+		if i <= take then table.insert(top, s) else table.insert(rest, s) end
+	end
+	table.sort(top, function(a, b)
+		if pingOf(a) ~= pingOf(b) then return pingOf(a) < pingOf(b) end
+		return a.playing < b.playing
+	end)
+	for _, s in ipairs(rest) do table.insert(top, s) end
+	return top
+end
+
+function AetherUI.JoinServer(first, second)
+	if first == AetherUI then first = second end
+	local opts = typeof(first) == "table" and first or {}
+	local lowPing, empty = opts.LowPing == true, opts.Empty == true
+	if not lowPing and not empty then return false, "Ative Menor Ping e/ou Vazio" end
+	if Hop.Busy then return false, "Ja estou procurando um servidor" end
+	if not Players.LocalPlayer then return false, "LocalPlayer indisponivel" end
+	Hop.Busy = true
+	task.spawn(function()
+		notify("Server", "Procurando servidor...", 3)
+		local list, err = fetchServers((lowPing and not empty) and "Desc" or "Asc", 5)
+		if not list then
+			Hop.Busy = false
+			notify("Server", "Falha ao listar servidores: " .. tostring(err), 5)
+			return
+		end
+		local candidates = rankServers(list, lowPing, empty)
+		if #candidates == 0 then
+			Hop.Busy = false
+			notify("Server", "Nenhum servidor adequado encontrado.", 5)
+			return
+		end
+		local player = Players.LocalPlayer
+		local index, conn = 0, nil
+		local function tryNext()
+			index = index + 1
+			local s = candidates[index]
+			if not s or index > 5 then
+				if conn then conn:Disconnect(); conn = nil end
+				Hop.Busy = false
+				notify("Server", "Nao consegui entrar em nenhum servidor.", 5)
+				return
+			end
+			local pingText = typeof(s.ping) == "number" and (", ping " .. tostring(math.floor(s.ping + 0.5)) .. "ms") or ""
+			notify("Server", "Entrando: " .. tostring(s.playing) .. "/" .. tostring(s.maxPlayers) .. " jogadores" .. pingText, 4)
+			local ok = pcall(teleportTo, s.id, true)
+			if not ok then task.defer(tryNext) end
+		end
+		conn = TeleportService.TeleportInitFailed:Connect(function(p)
+			if p == player and Hop.Busy then task.delay(1, tryNext) end
+		end)
+		tryNext()
+		task.delay(60, function()
+			if conn then conn:Disconnect(); conn = nil end
+			Hop.Busy = false
+		end)
+	end)
+	return true
+end
 
 ----------------------------------------------------------------
 -- Aba Configuracoes (padrao da library, sempre por ultimo)
@@ -1933,35 +2204,51 @@ function Window:_buildSettings()
 	self._hud = hud:Get()
 
 	tab:AddSection({ Name = "Prote\u{E7}\u{F5}es" })
-	local function warnOnce(title, why)
-		if AntiKick.Warned then return end
-		AntiKick.Warned = true
-		AetherUI.Notify({ Title = title, Content = "Indispon\u{ED}vel: " .. tostring(why), Duration = 5 })
+	local warned = {}
+	local function warnOnce(title, text)
+		if warned[title] then return end
+		warned[title] = true
+		AetherUI.Notify({ Title = title, Content = text, Duration = 5 })
+	end
+	local function applyAFK(v)
+		local ok, why = AetherUI.SetAntiAFK(v)
+		if v and not ok then warnOnce("Anti-AFK", "Indispon\u{ED}vel: " .. tostring(why)) end
+	end
+	local function applyKick(v)
+		local ok, note = AetherUI.SetAntiKick(v)
+		if v and not ok then
+			warnOnce("Anti-Kick", "Indispon\u{ED}vel: " .. tostring(note))
+		elseif v and note then
+			warnOnce("Anti-Kick", "Bloqueio local indispon\u{ED}vel (" .. tostring(note) .. "); s\u{F3} a reentrada est\u{E1} ativa")
+		end
 	end
 	local afk = tab:AddToggle({
-		Name = "Anti-AFK", Description = "Impede o kick por inatividade",
-		Default = true, Flag = "Aether_AntiAFK",
-		Callback = function(v)
-			local ok, why = AetherUI.SetAntiAFK(v)
-			if v and not ok then warnOnce("Anti-AFK", why) end
-		end,
+		Name = "Anti-AFK", Description = "Evita o kick por inatividade; n\u{E3}o reentra",
+		Default = true, Flag = "Aether_AntiAFK", Callback = applyAFK,
 	})
-	do
-		local ok, why = AetherUI.SetAntiAFK(afk:Get())
-		if afk:Get() and not ok then warnOnce("Anti-AFK", why) end
-	end
+	applyAFK(afk:Get())
 	local antiKick = tab:AddToggle({
-		Name = "Anti-Kick", Description = "Bloqueia kicks feitos pelo cliente do jogo",
-		Default = true, Flag = "Aether_AntiKick",
-		Callback = function(v)
-			local ok, why = AetherUI.SetAntiKick(v)
-			if v and not ok then warnOnce("Anti-Kick", why) end
+		Name = "Anti-Kick", Description = "Bloqueia kick; reentra se for kickado",
+		Default = true, Flag = "Aether_AntiKick", Callback = applyKick,
+	})
+	applyKick(antiKick:Get())
+
+	tab:AddSection({ Name = "Server" })
+	local srvPing = tab:AddToggle({
+		Name = "Menor Ping", Description = "Menor ping, sem servidor lotado",
+		Default = true, Flag = "Aether_SrvPing",
+	})
+	local srvEmpty = tab:AddToggle({
+		Name = "Vazio", Description = "Menos jogadores, ignora o ping",
+		Default = false, Flag = "Aether_SrvEmpty",
+	})
+	tab:AddButton({
+		Name = "Trocar de Servidor", Description = "Com os dois: menor ping e menos jogadores", ButtonText = "JOIN",
+		Callback = function()
+			local ok, why = AetherUI.JoinServer({ LowPing = srvPing:Get(), Empty = srvEmpty:Get() })
+			if not ok then AetherUI.Notify({ Title = "Server", Content = tostring(why), Duration = 4 }) end
 		end,
 	})
-	do
-		local ok, why = AetherUI.SetAntiKick(antiKick:Get())
-		if antiKick:Get() and not ok then warnOnce("Anti-Kick", why) end
-	end
 
 	tab:AddSection({ Name = "Padr\u{F5}es" })
 	tab:AddButton({
@@ -1995,6 +2282,8 @@ end
 local function buildWindow(config)
 	if typeof(config) == "string" then config = { Name = config } end
 	config = normalize(config)
+
+	if typeof(config.ReloadScript) == "string" then AetherUI.SetReloadScript(config.ReloadScript) end
 
 	local self = setmetatable({}, Window)
 	self.Flags = {}
