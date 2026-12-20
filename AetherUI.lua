@@ -49,7 +49,12 @@ local function create(class, props, children)
 	local inst = Instance.new(class)
 	local parent = nil
 	for key, value in pairs(props or {}) do
-		if key == "Parent" then parent = value else inst[key] = value end
+		if key == "Parent" then
+			parent = value
+		else
+			local ok, err = pcall(function() inst[key] = value end)
+			if not ok then warn("[AetherUI] propriedade invalida " .. class .. "." .. tostring(key) .. ": " .. tostring(err)) end
+		end
 	end
 	if children then
 		for _, child in ipairs(children) do child.Parent = inst end
@@ -1517,7 +1522,7 @@ function Window:ListConfigurations() return self:ListConfigs() end
 ----------------------------------------------------------------
 -- CreateWindow
 ----------------------------------------------------------------
-function AetherUI.CreateWindow(config)
+local function buildWindow(config)
 	if typeof(config) == "string" then config = { Name = config } end
 	config = normalize(config)
 	if typeof(config.Accent) == "Color3" then Theme.Accent = config.Accent end
@@ -1560,7 +1565,7 @@ function AetherUI.CreateWindow(config)
 	local gap = compact and 6 or 10
 	local m = 3 -- margem para o contorno nao ser cortado pelo CanvasGroup
 	panelW = math.max(math.min(panelW, view.X - 2 * (tabW + gap) - 12), 220)
-	panelH = math.min(panelH, view.Y - 24)
+	panelH = math.max(math.min(panelH, view.Y - 24), 200)
 
 	-- root: painel central + colunas de abas fora do painel (esquerda e direita)
 	local root = create("CanvasGroup", {
@@ -1748,6 +1753,19 @@ function AetherUI.CreateWindow(config)
 	tween(win, 0.26, { GroupTransparency = 0 })
 	tween(scale, 0.3, { Scale = 1 })
 	return self
+end
+
+function AetherUI.CreateWindow(first, second)
+	local config = first
+	if first == AetherUI then config = second end -- aceita AetherUI:CreateWindow(...)
+	local ok, result = xpcall(buildWindow, function(err)
+		return debug.traceback(tostring(err), 2)
+	end, config)
+	if not ok then
+		warn("[AetherUI] Falha ao criar a janela:\n" .. tostring(result))
+		error(result, 0)
+	end
+	return result
 end
 
 ----------------------------------------------------------------
