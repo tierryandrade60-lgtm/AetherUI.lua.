@@ -1,14 +1,15 @@
 --[[
 	AetherUI v3.0.0 - remasterizada (minimalista)
 
-	Layout: barra superior (titulo, pesquisa, minimizar, X) + abas laterais + painel central.
+	Layout: painel central compacto (titulo, pesquisa, minimizar, X) com as abas FORA do painel,
+	alternando de lado: aba 1 esquerda, aba 2 direita, aba 3 esquerda (abaixo da 1), e assim por diante.
 	Visual: branco e vermelho, tudo semitransparente. Sem aba de configuracoes/interface.
 	Minimizar vira uma bolinha semitransparente arrastavel (toque/clique reabre).
 	Autosave: toggles, sliders, dropdowns, radios e cores sao salvos sozinhos e
 	restaurados ao reabrir (precisa de writefile/readfile do executor).
 
 	API (mesma da versao anterior, estilo Rayfield + Add*):
-	  AetherUI.CreateWindow({ Name, Title, Size, TabSide = "Left"|"Right", Accent, ToggleKey,
+	  AetherUI.CreateWindow({ Name, Title, Size, Accent, ToggleKey,
 	                          ConfigurationSaving = { Enabled, FolderName, FileName }, OnClose })
 	  Window:AddTab / CreateTab(name, icon)   -- icon opcional: "rbxassetid://..." ou numero
 	  Tab:AddSection / AddLabel / AddButton / AddToggle / AddSlider / AddDropdown /
@@ -39,7 +40,7 @@ local Theme = {
 }
 local WHITE = Color3.fromRGB(255, 255, 255)
 local BLACK = Color3.fromRGB(0, 0, 0)
-local ROW = 34
+local ROW = 32
 
 ----------------------------------------------------------------
 -- Utilitarios
@@ -554,15 +555,15 @@ function Tab:AddSlider(config)
 	end
 	local value = snap(pick(config.CurrentValue, config.Default, min))
 
-	local row = newRow(self, "Frame", "Slider", 52)
-	titleLabel(row, name, 90).Size = UDim2.new(1, -90, 0, 32)
+	local row = newRow(self, "Frame", "Slider", 48)
+	titleLabel(row, name, 90).Size = UDim2.new(1, -90, 0, 28)
 	local valueLabel = create("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.fromOffset(80, 32),
+		AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0), Size = UDim2.fromOffset(80, 28),
 		BackgroundTransparency = 1, Text = "", TextColor3 = WHITE, TextTransparency = 0.35, Font = Theme.Font,
 		TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Parent = row,
 	})
 	local track = create("Frame", {
-		Position = UDim2.new(0, 12, 0, 38), Size = UDim2.new(1, -24, 0, 4),
+		Position = UDim2.new(0, 12, 0, 34), Size = UDim2.new(1, -24, 0, 4),
 		BackgroundColor3 = WHITE, BackgroundTransparency = 0.82, BorderSizePixel = 0, Parent = row,
 	})
 	corner(track, 2)
@@ -576,7 +577,7 @@ function Tab:AddSlider(config)
 	})
 	corner(knob, 5)
 	local hit = create("TextButton", {
-		Position = UDim2.new(0, 6, 0, 26), Size = UDim2.new(1, -12, 0, 26),
+		Position = UDim2.new(0, 6, 0, 22), Size = UDim2.new(1, -12, 0, 26),
 		BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = row,
 	})
 	table.insert(win._painters, function() fill.BackgroundColor3 = Theme.Accent end)
@@ -1103,11 +1104,13 @@ end
 
 function Tab:_paint(animate)
 	local active = self._window._active == self
-	set(self._button, { BackgroundTransparency = active and 0.9 or 1, TextTransparency = active and 0 or 0.4 }, animate)
-	set(self._indicator, {
-		Size = UDim2.fromOffset(3, active and 16 or 0), BackgroundColor3 = Theme.Accent,
-	}, animate, 0.18)
-	if self._icon then set(self._icon, { ImageTransparency = active and 0 or 0.4 }, animate) end
+	set(self._button, {
+		BackgroundColor3 = active and Theme.Accent or Theme.Base,
+		BackgroundTransparency = active and 0.72 or 0.3,
+		TextTransparency = active and 0 or 0.35,
+	}, animate)
+	set(self._stroke, { Color = active and Theme.Accent or WHITE, Transparency = active and 0.2 or 0.88 }, animate)
+	if self._icon then set(self._icon, { ImageTransparency = active and 0 or 0.35 }, animate) end
 end
 
 local function resolveTab(win, target)
@@ -1140,28 +1143,31 @@ function Window:AddTab(name, icon)
 	tab._order = 0
 	tab._items = {}
 
+	-- Abas alternam de lado: 1 esquerda, 2 direita, 3 esquerda (abaixo da 1)...
+	local index = #self._tabs + 1
+	local col = (index % 2 == 1) and self._cols[1] or self._cols[2]
+
 	local hasIcon = (typeof(icon) == "number") or (typeof(icon) == "string" and (icon:find("rbxassetid") or icon:find("http")))
 	local button = create("TextButton", {
-		Name = name, LayoutOrder = #self._tabs + 1, Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1, AutoButtonColor = false, Text = name, TextColor3 = WHITE, TextTransparency = 0.4,
-		Font = Theme.Font, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left,
-		TextTruncate = Enum.TextTruncate.AtEnd, Parent = self._tabList,
+		Name = name, LayoutOrder = index, Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Theme.Base,
+		BackgroundTransparency = 0.3, AutoButtonColor = false, Text = name, TextColor3 = WHITE, TextTransparency = 0.35,
+		Font = Theme.Font, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd, Parent = col,
 	})
-	corner(button, 6)
-	padding(button, hasIcon and 34 or 14, 0, 8, 0)
+	corner(button, 8)
+	tab._stroke = stroke(button, WHITE, 0.88)
+	padding(button, hasIcon and 26 or 8, 0, 8, 0)
 	if hasIcon then
 		tab._icon = create("ImageLabel", {
-			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -24, 0.5, 0), Size = UDim2.fromOffset(16, 16),
+			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -20, 0.5, 0), Size = UDim2.fromOffset(14, 14),
 			BackgroundTransparency = 1, Image = typeof(icon) == "number" and ("rbxassetid://" .. icon) or icon,
-			ImageTransparency = 0.4, Parent = button,
+			ImageTransparency = 0.35, Parent = button,
 		})
 	end
-	tab._indicator = create("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -14, 0.5, 0), Size = UDim2.fromOffset(3, 0),
-		BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = button,
-	})
-	corner(tab._indicator, 2)
 	tab._button = button
+	local pop = create("UIScale", { Scale = 0, Parent = button })
+	task.delay((index - 1) * 0.05, function()
+		if pop.Parent then tween(pop, 0.3, { Scale = 1 }, Enum.EasingStyle.Back) end
+	end)
 
 	local group = create("CanvasGroup", {
 		Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1,
@@ -1172,13 +1178,13 @@ function Window:AddTab(name, icon)
 		ScrollBarImageColor3 = Theme.Accent, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollingDirection = Enum.ScrollingDirection.Y, Parent = group,
 	})
-	padding(tab._scroll, 10, 10, 12, 10)
-	create("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = tab._scroll })
+	padding(tab._scroll, 10, 8, 12, 10)
+	create("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder, Parent = tab._scroll })
 	tab._page = { group = group, token = 0 }
 	table.insert(self._painters, function() tab._scroll.ScrollBarImageColor3 = Theme.Accent end)
 
 	button.MouseEnter:Connect(function()
-		if self._active ~= tab then tween(button, 0.12, { BackgroundTransparency = 0.95, TextTransparency = 0.2 }) end
+		if self._active ~= tab then tween(button, 0.12, { BackgroundTransparency = 0.15, TextTransparency = 0.1 }) end
 	end)
 	button.MouseLeave:Connect(function()
 		if self._active ~= tab then tab:_paint(true) end
@@ -1296,8 +1302,8 @@ function Window:Minimize()
 	self._token = self._token + 1
 	local token = self._token
 	if not self._ballPos then
-		local topLeft = self._win.AbsolutePosition
-		self._ballPos = UDim2.fromOffset(topLeft.X + 36, topLeft.Y + 36)
+		local center = self._win.AbsolutePosition + self._win.AbsoluteSize / 2
+		self._ballPos = UDim2.fromOffset(center.X, center.Y)
 	end
 	self._ball.Position = self._ballPos
 	tween(self._scale, 0.18, { Scale = 0.92 })
@@ -1540,46 +1546,71 @@ function AetherUI.CreateWindow(config)
 
 	local view = self:_view()
 	local requested = config.Size
-	local width, height = 600, 400
-	if typeof(requested) == "Vector2" then width, height = requested.X, requested.Y
-	elseif typeof(requested) == "UDim2" then width, height = requested.X.Offset, requested.Y.Offset end
-	width = math.min(width, view.X - 24)
-	height = math.min(height, view.Y - 24)
-	local compact = width < 480
-	local sideWidth = compact and 96 or 132
-	local right = string.lower(tostring(config.TabSide or config.Side or "Left")) == "right"
+	local panelW, panelH = 400, 320
+	if typeof(requested) == "Vector2" then panelW, panelH = requested.X, requested.Y
+	elseif typeof(requested) == "UDim2" then panelW, panelH = requested.X.Offset, requested.Y.Offset end
+	local compact = view.X < 560
+	local tabW = compact and 76 or 100
+	local gap = compact and 6 or 10
+	local m = 3 -- margem para o contorno nao ser cortado pelo CanvasGroup
+	panelW = math.max(math.min(panelW, view.X - 2 * (tabW + gap) - 12), 220)
+	panelH = math.min(panelH, view.Y - 24)
 
-	local win = create("CanvasGroup", {
+	-- root: painel central + colunas de abas fora do painel (esquerda e direita)
+	local root = create("CanvasGroup", {
 		Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(width, height), BackgroundColor3 = Theme.Base, BackgroundTransparency = 0.18,
-		GroupTransparency = 1, Parent = gui,
+		Size = UDim2.fromOffset(panelW + 2 * (tabW + gap) + 2 * m, panelH + 2 * m),
+		BackgroundTransparency = 1, GroupTransparency = 1, Parent = gui,
 	})
-	corner(win, 10)
-	local winStroke = stroke(win, Theme.Accent, 0.4)
-	local scale = create("UIScale", { Scale = 0.94, Parent = win })
-	self._win, self._scale = win, scale
+	local scale = create("UIScale", { Scale = 0.94, Parent = root })
+	self._win, self._scale = root, scale
+	local win = root
+
+	local colTop = 6
+	local function makeColumn(x)
+		local col = create("Frame", {
+			Position = UDim2.fromOffset(x, m), Size = UDim2.fromOffset(tabW, panelH), BackgroundTransparency = 1, Parent = root,
+		})
+		padding(col, 0, colTop, 0, 0)
+		create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = col })
+		return col
+	end
+	self._cols = { makeColumn(m), makeColumn(m + tabW + gap + panelW + gap) }
+
+	local panel = create("CanvasGroup", {
+		Name = "Panel", Position = UDim2.fromOffset(m + tabW + gap, m), Size = UDim2.fromOffset(panelW, panelH),
+		BackgroundColor3 = Theme.Base, BackgroundTransparency = 0.2, Parent = root,
+	})
+	corner(panel, 10)
+	local winStroke = stroke(panel, Theme.Accent, 0.45)
 	table.insert(self._painters, function() winStroke.Color = Theme.Accent end)
 
 	-- Barra superior
-	local top = create("Frame", { Name = "TopBar", Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1, Parent = win })
+	local top = create("Frame", { Name = "TopBar", Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, Parent = panel })
 	create("Frame", {
-		Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = WHITE,
-		BackgroundTransparency = 0.92, BorderSizePixel = 0, Parent = win,
+		Position = UDim2.fromOffset(0, 36), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = WHITE,
+		BackgroundTransparency = 0.92, BorderSizePixel = 0, Parent = panel,
 	})
-	local searchWidth = compact and 120 or 170
+	local searchWidth = math.clamp(math.floor(panelW * 0.34), 96, 140)
+	local titleDot = create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 14, 0.5, 0), Size = UDim2.fromOffset(6, 6),
+		BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = top,
+	})
+	corner(titleDot, 3)
+	table.insert(self._painters, function() titleDot.BackgroundColor3 = Theme.Accent end)
 	self._titleLabel = create("TextLabel", {
-		Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -(76 + searchWidth + 14 + 10), 1, 0),
-		BackgroundTransparency = 1, Text = self._title, TextColor3 = WHITE, Font = Theme.FontBold, TextSize = 14,
+		Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -(72 + searchWidth + 28 + 8), 1, 0),
+		BackgroundTransparency = 1, Text = self._title, TextColor3 = WHITE, Font = Theme.FontBold, TextSize = 13,
 		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = top,
 	})
 
 	local searchFrame = create("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -76, 0.5, 0), Size = UDim2.fromOffset(searchWidth, 26),
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -72, 0.5, 0), Size = UDim2.fromOffset(searchWidth, 24),
 		BackgroundColor3 = WHITE, BackgroundTransparency = 0.93, Parent = top,
 	})
-	corner(searchFrame, 6)
+	corner(searchFrame, 12)
 	local searchStroke = stroke(searchFrame, WHITE, 0.88)
-	local lens = create("Frame", { Position = UDim2.fromOffset(9, 7), Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, Parent = searchFrame })
+	local lens = create("Frame", { Position = UDim2.fromOffset(9, 6), Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, Parent = searchFrame })
 	local lensRing = create("Frame", { Size = UDim2.fromOffset(8, 8), BackgroundTransparency = 1, Parent = lens })
 	corner(lensRing, 4)
 	stroke(lensRing, WHITE, 0.4, 1.5)
@@ -1600,21 +1631,21 @@ function AetherUI.CreateWindow(config)
 
 	local function barButton(offsetX)
 		local button = create("TextButton", {
-			AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, offsetX, 0.5, 0), Size = UDim2.fromOffset(28, 28),
+			AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, offsetX, 0.5, 0), Size = UDim2.fromOffset(26, 26),
 			BackgroundColor3 = WHITE, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Parent = top,
 		})
-		corner(button, 6)
+		corner(button, 13)
 		return button
 	end
-	local minimizeButton = barButton(-40)
+	local minimizeButton = barButton(-36)
 	create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(11, 2),
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(10, 2),
 		BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = minimizeButton,
 	})
 	local closeButton = barButton(-8)
 	for _, rot in ipairs({ 45, -45 }) do
 		create("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(13, 2),
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(12, 2),
 			Rotation = rot, BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = closeButton,
 		})
 	end
@@ -1625,28 +1656,9 @@ function AetherUI.CreateWindow(config)
 	minimizeButton.MouseButton1Click:Connect(function() self:Minimize() end)
 	closeButton.MouseButton1Click:Connect(function() self:Close() end)
 
-	-- Corpo: abas laterais + painel central
-	local body = create("Frame", {
-		Position = UDim2.fromOffset(0, 41), Size = UDim2.new(1, 0, 1, -41), BackgroundTransparency = 1, Parent = win,
-	})
-	local side = create("Frame", {
-		Position = right and UDim2.new(1, -sideWidth, 0, 0) or UDim2.fromOffset(0, 0),
-		Size = UDim2.new(0, sideWidth, 1, 0), BackgroundTransparency = 1, Parent = body,
-	})
-	create("Frame", {
-		AnchorPoint = Vector2.new(right and 0 or 1, 0), Position = UDim2.new(right and 0 or 1, 0, 0, 0),
-		Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = WHITE, BackgroundTransparency = 0.92, BorderSizePixel = 0, Parent = side,
-	})
-	self._tabList = create("ScrollingFrame", {
-		Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0,
-		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = side,
-	})
-	padding(self._tabList, 18, 10, 10, 10)
-	create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = self._tabList })
-
 	self._content = create("Frame", {
-		Position = right and UDim2.fromOffset(0, 0) or UDim2.fromOffset(sideWidth + 1, 0),
-		Size = UDim2.new(1, -(sideWidth + 1), 1, 0), BackgroundTransparency = 1, ClipsDescendants = true, Parent = body,
+		Position = UDim2.fromOffset(0, 37), Size = UDim2.new(1, 0, 1, -37), BackgroundTransparency = 1,
+		ClipsDescendants = true, Parent = panel,
 	})
 
 	-- Pagina de resultados da busca
@@ -1743,7 +1755,7 @@ return AetherUI
 	local window = AetherUI.CreateWindow({
 		Name = "MeuScript",              -- nome do ScreenGui e pasta de configuracao
 		Title = "Meu Script",
-		TabSide = "Left",                -- ou "Right"
+		Size = Vector2.new(400, 320),    -- tamanho do painel central (opcional)
 		-- ToggleKey = Enum.KeyCode.RightShift,
 	})
 
@@ -1762,3 +1774,4 @@ return AetherUI
 	-- Os elementos de valor sao salvos sozinhos e restaurados na proxima execucao.
 	-- Para controlar a chave salva use Flag = "NomeUnico" no elemento.
 ]=]
+q
