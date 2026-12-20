@@ -3,7 +3,7 @@
 
 	Layout: painel central (barra de titulo vermelha, X, busca embaixo, canto de redimensionar) com as abas FORA do painel,
 	alternando de lado: aba 1 esquerda, aba 2 direita, aba 3 esquerda (abaixo da 1), e assim por diante.
-	Visual: vermelho + painel escuro semitransparente. Aba "Configurações" embutida (sempre a ultima).
+	Visual: vermelho + painel escuro semitransparente. Aba Configuracoes embutida (sempre a ultima).
 	O X minimiza para um botao HUD arrastavel (toque/clique abre/fecha).
 	Autosave: toggles, sliders, dropdowns, radios e cores sao salvos sozinhos e
 	restaurados ao reabrir (precisa de writefile/readfile do executor).
@@ -37,7 +37,10 @@ local Theme = {
 	Base = Color3.fromRGB(0, 0, 0),
 	Font = Enum.Font.GothamMedium,
 	FontBold = Enum.Font.GothamBold,
-	Display = Enum.Font.FredokaOne,
+	Display = (function()
+		local ok, font = pcall(function() return Enum.Font.FredokaOne end)
+		return ok and font or Enum.Font.GothamBlack
+	end)(),
 	Green = Color3.fromRGB(84, 196, 68),
 	Off = Color3.fromRGB(12, 16, 12),
 }
@@ -1684,20 +1687,20 @@ function Window:ListConfigurations() return self:ListConfigs() end
 -- Aba Configuracoes (padrao da library, sempre por ultimo)
 ----------------------------------------------------------------
 function Window:_buildSettings()
-	local tab = self:_buildTab("Configurações", nil, true)
+	local tab = self:_buildTab("Configura\u{E7}\u{F5}es", nil, true)
 	tab._isSettings = true
 	self._settingsTab = tab
 
 	tab:AddSection({ Name = "Interface" })
 	self._sizeSlider = tab:AddSlider({
-		Name = "Tamanho da UI", Description = "Ajusta o tamanho da janela; o canto faz o mesmo na mão",
+		Name = "Tamanho da UI", Description = "Ajusta o tamanho da janela; o canto faz o mesmo na m\u{E3}o",
 		Min = 50, Max = 200, Default = 100, Suffix = "%", Flag = "Aether_UISize",
 		Callback = function(v) self:SetUIScale(v, true) end,
 	})
 	self._userScale = self._sizeSlider:Get() / 100
 
 	local notif = tab:AddToggle({
-		Name = "Notificações", Description = "Mostrar cards de notificação; desligar esconde todas",
+		Name = "Notifica\u{E7}\u{F5}es", Description = "Mostrar cards de notifica\u{E7}\u{E3}o; desligar esconde todas",
 		Default = true, Flag = "Aether_Notifications",
 		Callback = function(v)
 			AetherUI.NotificationsEnabled = v
@@ -1712,26 +1715,26 @@ function Window:_buildSettings()
 	})
 
 	local hud = tab:AddToggle({
-		Name = "Aether HUD", Description = "Mostrar o botão do Aether na HUD do jogo",
+		Name = "Aether HUD", Description = "Mostrar o bot\u{E3}o do Aether na HUD do jogo",
 		Default = true, Flag = "Aether_HUD",
 		Callback = function(v) self:SetHud(v) end,
 	})
 	self._hud = hud:Get()
 
-	tab:AddSection({ Name = "Padrões" })
+	tab:AddSection({ Name = "Padr\u{F5}es" })
 	tab:AddButton({
-		Name = "Restaurar Padrões", Description = "Resetar todas as funções pro padrão", ButtonText = "Resetar",
+		Name = "Restaurar Padr\u{F5}es", Description = "Resetar todas as fun\u{E7}\u{F5}es pro padr\u{E3}o", ButtonText = "Resetar",
 		Callback = function()
 			for _, entry in ipairs(self._savables) do
 				if entry.tab ~= tab then
 					pcall(function() entry.object:Set(entry.default) end)
 				end
 			end
-			AetherUI.Notify({ Title = self._title, Content = "Funções restauradas para o padrão.", Duration = 3 })
+			AetherUI.Notify({ Title = self._title, Content = "Fun\u{E7}\u{F5}es restauradas para o padr\u{E3}o.", Duration = 3 })
 		end,
 	})
 	tab:AddButton({
-		Name = "Desligar Todos os Toggles", Description = "Desligar todos os toggles ativos nas abas de funções", ButtonText = "Desligar",
+		Name = "Desligar Todos os Toggles", Description = "Desligar todos os toggles ativos nas abas de fun\u{E7}\u{F5}es", ButtonText = "Desligar",
 		Callback = function()
 			for _, entry in ipairs(self._savables) do
 				if entry.tab ~= tab and entry.object.Type == "Toggle" then
@@ -1897,7 +1900,7 @@ local function buildWindow(config)
 	local searchStroke = stroke(searchFrame, BLACK, 0.1, 1.5)
 	local searchBox = create("TextBox", {
 		Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -12, 1, 0), BackgroundTransparency = 1, Text = "",
-		PlaceholderText = "Filtrar funções...", PlaceholderColor3 = Color3.fromRGB(200, 200, 200), TextColor3 = WHITE,
+		PlaceholderText = "Filtrar fun\u{E7}\u{F5}es...", PlaceholderColor3 = Color3.fromRGB(200, 200, 200), TextColor3 = WHITE,
 		Font = Theme.FontBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false, Parent = searchFrame,
 	})
 	self._searchBox = searchBox
@@ -1985,7 +1988,8 @@ local function buildWindow(config)
 	end
 
 	-- Aba Configuracoes (sempre a ultima)
-	self:_buildSettings()
+	local okSettings, settingsErr = pcall(function() self:_buildSettings() end)
+	if not okSettings then warn("[AetherUI] falha ao criar a aba Configuracoes: " .. tostring(settingsErr)) end
 	scale.Scale = 0.94 * self._userScale
 
 	if self._autosave then task.delay(1, function() if not self._destroyed then self:_dirty() end end) end
