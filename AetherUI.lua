@@ -1,5 +1,5 @@
 --[[
-	AetherUI v4.0.0 - Aether Hub (estilo vermelho / painel escuro)
+	AetherUI v4.1.0 - Aether Hub (estilo vermelho / painel escuro)
 
 	Layout: painel central (barra de titulo vermelha, X, busca embaixo, canto de redimensionar) com as abas FORA do painel,
 	alternando de lado: aba 1 esquerda, aba 2 direita, aba 3 esquerda (abaixo da 1), e assim por diante.
@@ -24,7 +24,7 @@ local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 
-local AetherUI = { Version = "4.0.0", Flags = {}, NotificationsEnabled = true }
+local AetherUI = { Version = "4.1.0", Flags = {}, NotificationsEnabled = true }
 
 local Window = {}
 Window.__index = Window
@@ -48,7 +48,15 @@ local WHITE = Color3.fromRGB(255, 255, 255)
 local BLACK = Color3.fromRGB(0, 0, 0)
 local ROW = 34
 local ROWT, ROWH = 0.55, 0.42 -- transparencia das linhas (normal / hover)
-local REDTOP, REDBOT = Color3.fromRGB(238, 78, 66), Color3.fromRGB(186, 28, 30)
+-- Gradientes derivados da cor de destaque (acompanham AetherUI.SetAccent)
+local function accentTop() return Theme.Accent:Lerp(WHITE, 0.16) end
+local function accentBot() return Theme.Accent:Lerp(BLACK, 0.12) end
+local Gradients = setmetatable({}, { __mode = "k" })
+local function refreshGradients()
+	for g in pairs(Gradients) do
+		if g.Parent then g.Color = ColorSequence.new(accentTop(), accentBot()) end
+	end
+end
 
 
 ----------------------------------------------------------------
@@ -127,10 +135,12 @@ local function safe(callback, ...)
 end
 
 local function redGradient(parent, top, bottom)
-	return create("UIGradient", {
+	local g = create("UIGradient", {
 		Rotation = 90, Parent = parent,
-		Color = ColorSequence.new(top or REDTOP, bottom or REDBOT),
+		Color = ColorSequence.new(top or accentTop(), bottom or accentBot()),
 	})
+	if not top and not bottom then Gradients[g] = true end
+	return g
 end
 
 local function outline(label, thickness)
@@ -1238,7 +1248,7 @@ end
 
 function Tab:_paint(animate)
 	local active = self._window._active == self
-	set(self._button, {
+	set(self._fill, {
 		BackgroundColor3 = active and WHITE or Color3.fromRGB(222, 222, 222),
 	}, animate)
 	set(self._stroke, { Color = active and WHITE or BLACK }, animate)
@@ -1282,20 +1292,28 @@ function Window:_buildTab(name, icon, isSettings)
 
 	local index = #self._tabs + 1
 	local hasIcon = (typeof(icon) == "number") or (typeof(icon) == "string" and (icon:find("rbxassetid") or icon:find("http")))
+	-- O UIGradient tinge o proprio objeto (inclusive o texto). Por isso o gradiente vai
+	-- num Frame de fundo e o texto fica num TextLabel irmao, sempre branco.
 	local button = create("TextButton", {
-		Name = name, LayoutOrder = index, Size = UDim2.new(1, 0, 0, 27), BackgroundColor3 = WHITE,
-		BackgroundTransparency = 0, AutoButtonColor = false, Text = name, TextColor3 = WHITE,
-		Font = Theme.Display, TextSize = 14, TextTruncate = Enum.TextTruncate.AtEnd, Parent = self._cols[1],
+		Name = name, LayoutOrder = index, Size = UDim2.new(1, 0, 0, 27), BackgroundTransparency = 1,
+		AutoButtonColor = false, Text = "", Parent = self._cols[1],
 	})
-	redGradient(button)
-	outline(button, 0.2)
-	tab._stroke = stroke(button, BLACK, 0, 2)
-	padding(button, hasIcon and 20 or 3, 0, 3, 0)
+	local fill = create("Frame", {
+		Name = "Fill", Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0, Parent = button,
+	})
+	redGradient(fill)
+	tab._fill = fill
+	tab._stroke = stroke(fill, BLACK, 0, 2)
+	local label = outline(create("TextLabel", {
+		Name = "Label", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = name, TextColor3 = WHITE,
+		Font = Theme.Display, TextSize = 14, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 3, Parent = button,
+	}), 0.1)
+	padding(label, hasIcon and 20 or 3, 0, 3, 0)
 	if hasIcon then
 		tab._icon = create("ImageLabel", {
-			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -17, 0.5, 0), Size = UDim2.fromOffset(13, 13),
+			AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(13, 13),
 			BackgroundTransparency = 1, Image = typeof(icon) == "number" and ("rbxassetid://" .. icon) or icon,
-			ImageTransparency = 0.2, Parent = button,
+			ImageTransparency = 0.2, ZIndex = 3, Parent = button,
 		})
 	end
 	tab._button = button
@@ -1318,7 +1336,7 @@ function Window:_buildTab(name, icon, isSettings)
 	tab._page = { group = group, token = 0 }
 
 	button.MouseEnter:Connect(function()
-		if self._active ~= tab then tween(button, 0.12, { BackgroundColor3 = WHITE }) end
+		if self._active ~= tab then tween(tab._fill, 0.12, { BackgroundColor3 = WHITE }) end
 	end)
 	button.MouseLeave:Connect(function()
 		if self._active ~= tab then tab:_paint(true) end
@@ -1450,6 +1468,7 @@ end
 function Window:Minimize()
 	if self._state ~= "Open" then return end
 	self._state = "Minimized"
+	self:_dirty()
 	self._token = self._token + 1
 	local token = self._token
 	if not self._ballPos then
@@ -1471,6 +1490,7 @@ end
 function Window:Restore()
 	if self._state ~= "Minimized" then return end
 	self._state = "Open"
+	self:_dirty()
 	self._token = self._token + 1
 	local token = self._token
 	if not self._hud then tween(self._ballScale, 0.14, { Scale = 0 }) end
@@ -1513,11 +1533,26 @@ function Window:Destroy()
 	if self._gui then self._gui:Destroy() end
 end
 
+-- Maior escala em que a janela inteira (paineis + abas + busca) ainda cabe na tela.
+function Window:_maxScale()
+	local view = self:_view()
+	local fit = math.min(view.X / self._rootW, view.Y / self._rootH)
+	return math.clamp(fit, 0.5, 2)
+end
+
 function Window:SetUIScale(percent, fromSlider)
-	percent = math.clamp(math.floor((tonumber(percent) or 100) + 0.5), 50, 200)
+	local maxPct = math.floor(self:_maxScale() * 100)
+	percent = math.clamp(math.floor((tonumber(percent) or 100) + 0.5), 50, maxPct)
 	self._userScale = percent / 100
-	if self._state == "Open" and self._scale then self._scale.Scale = self._userScale end
-	if self._sizeSlider and not fromSlider then self._sizeSlider:Set(percent, true) end
+	if self._state == "Open" and self._scale then
+		self._scale.Scale = self._userScale
+		-- mantem a janela dentro da tela depois de crescer
+		local size = Vector2.new(self._rootW, self._rootH) * self._userScale
+		self._win.Position = clampCenter(self._win.Position, size, self:_view(), 0)
+	end
+	-- mantem o slider igual ao valor realmente aplicado (inclusive quando foi limitado pela tela)
+	local slider = self._sizeSlider
+	if slider and slider:Get() ~= percent then slider:Set(percent, true) end
 end
 function Window:GetUIScale() return self._userScale * 100 end
 
@@ -1550,6 +1585,7 @@ function AetherUI.SetAccent(first, second)
 	if first == AetherUI then color = second end
 	if typeof(color) ~= "Color3" then return end
 	Theme.Accent = color
+	refreshGradients()
 	for _, win in ipairs(Windows) do win:_repaint() end
 end
 function AetherUI.GetAccent() return Theme.Accent end
@@ -1684,6 +1720,147 @@ function Window:DeleteConfiguration(fileName) return self:DeleteConfig(fileName)
 function Window:ListConfigurations() return self:ListConfigs() end
 
 ----------------------------------------------------------------
+-- Protecoes: Anti-AFK e Anti-Kick
+-- Anti-Kick atua so no CLIENTE: bloqueia Player:Kick / game:Shutdown chamados por scripts
+-- locais do jogo. Kick disparado pelo SERVIDOR nao pode ser bloqueado daqui.
+----------------------------------------------------------------
+local function envFn(name)
+	local env = nil
+	if typeof(getgenv) == "function" then
+		local ok, res = pcall(getgenv)
+		if ok and typeof(res) == "table" then env = res end
+	end
+	if env and typeof(env[name]) == "function" then return env[name] end
+	local ok, res = pcall(function() return _G and _G[name] end)
+	if ok and typeof(res) == "function" then return res end
+	return nil
+end
+
+local okVU, VirtualUser = pcall(function() return game:GetService("VirtualUser") end)
+if not okVU then VirtualUser = nil end
+
+local AntiAFK = { Enabled = false, Conns = {}, Token = 0, LastInput = os.clock(), Pulses = 0 }
+
+local function afkPulse()
+	if not VirtualUser then return false end
+	local ok = pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
+	if ok then AntiAFK.Pulses = AntiAFK.Pulses + 1 end
+	return ok
+end
+
+function AetherUI.SetAntiAFK(first, second)
+	if first == AetherUI then first = second end
+	local on = first == true
+	AntiAFK.Enabled = on
+	AntiAFK.Token = AntiAFK.Token + 1
+	local token = AntiAFK.Token
+	for _, c in ipairs(AntiAFK.Conns) do c:Disconnect() end
+	AntiAFK.Conns = {}
+	if not on then return true end
+	local player = Players.LocalPlayer
+	if not player then return false, "LocalPlayer indisponivel" end
+	if not VirtualUser then return false, "VirtualUser indisponivel" end
+	AntiAFK.LastInput = os.clock()
+	table.insert(AntiAFK.Conns, player.Idled:Connect(function()
+		if AntiAFK.Enabled then afkPulse() end
+	end))
+	local function touch() AntiAFK.LastInput = os.clock() end
+	table.insert(AntiAFK.Conns, UserInputService.InputBegan:Connect(touch))
+	table.insert(AntiAFK.Conns, UserInputService.InputChanged:Connect(touch))
+	-- Reforco: o kick por inatividade e aos 20 min; se o Idled nao agiu em 15 min sem input, pulsa.
+	task.spawn(function()
+		while AntiAFK.Enabled and AntiAFK.Token == token do
+			task.wait(30)
+			if AntiAFK.Enabled and AntiAFK.Token == token and os.clock() - AntiAFK.LastInput > 15 * 60 then
+				afkPulse()
+				AntiAFK.LastInput = os.clock()
+			end
+		end
+	end)
+	return true
+end
+function AetherUI.GetAntiAFK() return AntiAFK.Enabled end
+
+local AntiKick = { Enabled = false, Installed = false, Blocked = 0, LastNotify = 0, Warned = false }
+
+local function onKickBlocked(kind, reason)
+	AntiKick.Blocked = AntiKick.Blocked + 1
+	if os.clock() - AntiKick.LastNotify < 3 then return end
+	AntiKick.LastNotify = os.clock()
+	local text = "Tentativa de " .. kind .. " bloqueada"
+	if typeof(reason) == "string" and reason ~= "" then text = text .. ": " .. string.sub(reason, 1, 60) end
+	task.defer(function() AetherUI.Notify({ Title = "Anti-Kick", Content = text, Duration = 4 }) end)
+end
+
+local function installAntiKick()
+	if AntiKick.Installed then return true end
+	local player = Players.LocalPlayer
+	if not player then return false, "LocalPlayer indisponivel" end
+	local hookMeta, getMethod = envFn("hookmetamethod"), envFn("getnamecallmethod")
+	if not hookMeta or not getMethod then
+		return false, "hookmetamethod/getnamecallmethod nao suportados por este executor"
+	end
+	local checkCaller = envFn("checkcaller")
+	local wrap = envFn("newcclosure") or function(f) return f end
+
+	-- 1) __namecall: player:Kick(...) e game:Shutdown() vindos de scripts do jogo
+	local oldNamecall
+	local okHook, res = pcall(hookMeta, game, "__namecall", wrap(function(self, ...)
+		local method = getMethod()
+		if AntiKick.Enabled and typeof(method) == "string" then
+			local lower = string.lower(method)
+			if (lower == "kick" and self == player) or (lower == "shutdown" and self == game) then
+				if not (checkCaller and checkCaller()) then
+					onKickBlocked(lower, (...))
+					return nil
+				end
+			end
+		end
+		return oldNamecall(self, ...)
+	end))
+	if not okHook then return false, "falha ao hookar __namecall: " .. tostring(res) end
+	oldNamecall = res
+
+	-- 2) hookfunction nos metodos (cobre Kick(player) chamado direto, sem namecall). Opcional.
+	local hookFn = envFn("hookfunction")
+	if hookFn then
+		local function hookMethod(instance, methodName, kind)
+			pcall(function()
+				local original
+				original = hookFn(instance[methodName], wrap(function(self, ...)
+					if AntiKick.Enabled and self == instance and not (checkCaller and checkCaller()) then
+						onKickBlocked(kind, (...))
+						return nil
+					end
+					return original(self, ...)
+				end))
+			end)
+		end
+		hookMethod(player, "Kick", "kick")
+		hookMethod(game, "Shutdown", "shutdown")
+	end
+
+	AntiKick.Installed = true
+	return true
+end
+
+function AetherUI.SetAntiKick(first, second)
+	if first == AetherUI then first = second end
+	local on = first == true
+	if on and not AntiKick.Installed then
+		local ok, why = installAntiKick()
+		if not ok then AntiKick.Enabled = false; return false, why end
+	end
+	AntiKick.Enabled = on -- os hooks ficam instalados; desligado, so repassam a chamada original
+	return true
+end
+function AetherUI.GetAntiKick() return AntiKick.Enabled end
+function AetherUI.GetAntiKickBlocked() return AntiKick.Blocked end
+
+----------------------------------------------------------------
 -- Aba Configuracoes (padrao da library, sempre por ultimo)
 ----------------------------------------------------------------
 function Window:_buildSettings()
@@ -1699,6 +1876,40 @@ function Window:_buildSettings()
 	})
 	self._userScale = self._sizeSlider:Get() / 100
 
+	local accentPicker = tab:AddColorPicker({
+		Name = "Cor da Interface", Default = Theme.Accent, Flag = "Aether_Accent",
+		Callback = function(c) AetherUI.SetAccent(c) end,
+	})
+	if self._pending and self._pending.Aether_Accent ~= nil then
+		AetherUI.SetAccent(accentPicker:Get()) -- aplica ja, sem esperar o callback adiado
+	end
+
+	do
+		local presets = {
+			Color3.fromRGB(214, 44, 42), Color3.fromRGB(232, 120, 28), Color3.fromRGB(214, 170, 24), Color3.fromRGB(46, 160, 68),
+			Color3.fromRGB(24, 160, 196), Color3.fromRGB(52, 98, 224), Color3.fromRGB(140, 70, 214), Color3.fromRGB(224, 64, 140),
+		}
+		local row = newRow(tab, "Frame", "AccentPresets", ROW)
+		titleLabel(row, "Temas", 170)
+		for i, color in ipairs(presets) do
+			local swatch = create("TextButton", {
+				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10 - (#presets - i) * 19, 0.5, 0),
+				Size = UDim2.fromOffset(16, 16), BackgroundColor3 = color, Text = "", AutoButtonColor = false, Parent = row,
+			})
+			stroke(swatch, BLACK, 0, 1.5)
+			swatch.MouseButton1Click:Connect(function()
+				if dragged() then return end
+				accentPicker:Set(color)
+			end)
+		end
+		tab:_index("Botao", "Temas cores prontas", row, "Cor da interface")
+	end
+
+	self._rememberState = tab:AddToggle({
+		Name = "Lembrar Estado da UI", Description = "Reabre recolhida ou expandida, como voc\u{EA} deixou",
+		Default = true, Flag = "Aether_RememberState",
+	})
+
 	local notif = tab:AddToggle({
 		Name = "Notifica\u{E7}\u{F5}es", Description = "Mostrar cards de notifica\u{E7}\u{E3}o; desligar esconde todas",
 		Default = true, Flag = "Aether_Notifications",
@@ -1710,7 +1921,7 @@ function Window:_buildSettings()
 	AetherUI.NotificationsEnabled = notif:Get()
 
 	self._openOnStart = tab:AddToggle({
-		Name = "Abrir ao Iniciar", Description = "Abrir a UI automaticamente quando o script iniciar",
+		Name = "Abrir ao Iniciar", Description = "Abrir a UI ao iniciar (se n\u{E3}o lembrar o estado)",
 		Default = true, Flag = "Aether_OpenOnStart",
 	})
 
@@ -1720,6 +1931,37 @@ function Window:_buildSettings()
 		Callback = function(v) self:SetHud(v) end,
 	})
 	self._hud = hud:Get()
+
+	tab:AddSection({ Name = "Prote\u{E7}\u{F5}es" })
+	local function warnOnce(title, why)
+		if AntiKick.Warned then return end
+		AntiKick.Warned = true
+		AetherUI.Notify({ Title = title, Content = "Indispon\u{ED}vel: " .. tostring(why), Duration = 5 })
+	end
+	local afk = tab:AddToggle({
+		Name = "Anti-AFK", Description = "Impede o kick por inatividade",
+		Default = true, Flag = "Aether_AntiAFK",
+		Callback = function(v)
+			local ok, why = AetherUI.SetAntiAFK(v)
+			if v and not ok then warnOnce("Anti-AFK", why) end
+		end,
+	})
+	do
+		local ok, why = AetherUI.SetAntiAFK(afk:Get())
+		if afk:Get() and not ok then warnOnce("Anti-AFK", why) end
+	end
+	local antiKick = tab:AddToggle({
+		Name = "Anti-Kick", Description = "Bloqueia kicks feitos pelo cliente do jogo",
+		Default = true, Flag = "Aether_AntiKick",
+		Callback = function(v)
+			local ok, why = AetherUI.SetAntiKick(v)
+			if v and not ok then warnOnce("Anti-Kick", why) end
+		end,
+	})
+	do
+		local ok, why = AetherUI.SetAntiKick(antiKick:Get())
+		if antiKick:Get() and not ok then warnOnce("Anti-Kick", why) end
+	end
 
 	tab:AddSection({ Name = "Padr\u{F5}es" })
 	tab:AddButton({
@@ -1799,9 +2041,12 @@ local function buildWindow(config)
 	panelH = math.max(math.min(panelH, view.Y - 24 - SEARCH - SGAP), 190)
 
 	-- root: painel central + colunas de abas fora do painel (esquerda e direita)
+	local rootW = panelW + 2 * (tabW + gap) + 2 * m
+	local rootH = panelH + SGAP + SEARCH + 2 * m
+	self._rootW, self._rootH = rootW, rootH
 	local root = create("CanvasGroup", {
 		Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(panelW + 2 * (tabW + gap) + 2 * m, panelH + SGAP + SEARCH + 2 * m),
+		Size = UDim2.fromOffset(rootW, rootH),
 		BackgroundTransparency = 1, GroupTransparency = 1, Parent = gui,
 	})
 	local scale = create("UIScale", { Scale = 0.94, Parent = root })
@@ -1873,14 +2118,18 @@ local function buildWindow(config)
 			Rotation = -45, BackgroundColor3 = WHITE, BackgroundTransparency = 0.15, BorderSizePixel = 0, ZIndex = 21, Parent = grip,
 		})
 	end
+	-- A janela cresce a partir do centro. Vetor centro -> grip (sem escala) em pixels de layout:
+	-- arrastar d pixels ao longo dessa direcao muda a escala em d / |vetor|, e o canto acompanha o dedo.
+	local gripVec = Vector2.new(m + tabW + gap + panelW - 13 - rootW / 2, m + panelH - 13 - rootH / 2)
+	local gripLen = math.max(gripVec.Magnitude, 1)
+	local gripDir = gripVec / gripLen
 	local gripStart, gripScale = nil, 1
 	bindDrag(grip, function(input)
 		gripStart = Vector2.new(input.Position.X, input.Position.Y)
 		gripScale = self._userScale
 	end, function(p)
 		local d = p - gripStart
-		local pct = (gripScale + 2 * (d.X + d.Y) / (panelW + panelH)) * 100
-		self:SetUIScale(pct)
+		self:SetUIScale((gripScale + d:Dot(gripDir) / gripLen) * 100)
 	end)
 
 	-- Barra de busca embaixo
@@ -1990,12 +2239,31 @@ local function buildWindow(config)
 	-- Aba Configuracoes (sempre a ultima)
 	local okSettings, settingsErr = pcall(function() self:_buildSettings() end)
 	if not okSettings then warn("[AetherUI] falha ao criar a aba Configuracoes: " .. tostring(settingsErr)) end
+
+	-- Escala salva pode nao caber nesta tela: limita (sem disparar autosave).
+	self._loading = true
+	self:SetUIScale(self._userScale * 100)
+	self._loading = false
 	scale.Scale = 0.94 * self._userScale
+
+	-- Estado recolhido/expandido entra no arquivo de configuracao como flag interna.
+	self.Flags["Aether_Minimized"] = {
+		Type = "State",
+		Get = function() return self._state == "Minimized" end,
+		Set = function() end, -- so e lido na inicializacao; carregar um perfil nao recolhe a janela
+	}
 
 	if self._autosave then task.delay(1, function() if not self._destroyed then self:_dirty() end end) end
 
 	-- Animacao de abertura
-	if self._openOnStart and not self._openOnStart:Get() then
+	local startMinimized = false
+	local savedMin = self._pending and self._pending.Aether_Minimized
+	if self._rememberState and self._rememberState:Get() and typeof(savedMin) == "boolean" then
+		startMinimized = savedMin
+	elseif self._openOnStart and not self._openOnStart:Get() then
+		startMinimized = true
+	end
+	if startMinimized then
 		self._state = "Minimized"
 		root.Visible = false
 		ball.Visible = true
