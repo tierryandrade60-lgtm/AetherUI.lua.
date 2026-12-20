@@ -438,6 +438,7 @@ function Tab:AddSection(config)
 	self:_index("Secao", text, holder)
 	local object = { Instance = holder }
 	function object:Set(value) label.Text = string.upper(tostring(value)) end
+	object.SetText = object.Set
 	function object:Destroy() holder:Destroy() end
 	return decorate(self, normalize(config), object, "Section", text, false)
 end
@@ -456,6 +457,7 @@ function Tab:AddLabel(config)
 	self:_index("Texto", label.Text, label)
 	local object = { Instance = label }
 	function object:Set(value) label.Text = tostring(value) end
+	object.SetText = object.Set
 	function object:Get() return label.Text end
 	function object:Destroy() label:Destroy() end
 	return decorate(self, config, object, "Label", label.Text, false)
@@ -794,6 +796,8 @@ function Tab:_dropdown(config, multi, tableCallback)
 	end
 	function object:Open() open = true; resize(true) end
 	function object:Close() open = false; resize(true) end
+	function object:IsOpen() return open end
+	object.SetOptions = object.Refresh
 	function object:Destroy() row:Destroy() end
 	head.MouseButton1Click:Connect(function()
 		if open then object:Close() else object:Open() end
@@ -905,6 +909,7 @@ function Tab:AddRadioGroup(config)
 		if selected ~= nil and not table.find(options, selected) then selected = nil end
 		build()
 	end
+	object.SetOptions = object.Refresh
 	function object:Destroy() row:Destroy() end
 	build()
 
@@ -1033,6 +1038,7 @@ function Tab:AddColorPicker(config)
 	end
 	function object:Open() open = true; resize(true) end
 	function object:Close() open = false; resize(true) end
+	function object:IsOpen() return open end
 	function object:Destroy() row:Destroy() end
 	head.MouseButton1Click:Connect(function()
 		if open then object:Close() else object:Open() end
@@ -1744,6 +1750,77 @@ function AetherUI.CreateWindow(config)
 	return self
 end
 
+----------------------------------------------------------------
+-- Compatibilidade com a API antiga (recursos removidos viram no-op seguro,
+-- para scripts antigos continuarem carregando)
+----------------------------------------------------------------
+local startClock = os.clock()
+
+local function dummyObject()
+	return setmetatable({}, { __index = function() return function() return nil end end })
+end
+
+local dummyTab = setmetatable({}, {
+	__index = function(_, key)
+		if typeof(key) == "string" and (key:sub(1, 3) == "Add" or key:sub(1, 6) == "Create") then
+			return function() return dummyObject() end
+		end
+		return function() return nil end
+	end,
+})
+
+-- Abas Menu/Settings foram removidas: devolve uma aba "fantasma" que ignora tudo.
+function Window:GetMenuTab() return dummyTab end
+function Window:GetSettingsTab() return dummyTab end
+
+function Window:SetCompact(value) self._compact = value == true end
+function Window:GetCompact() return self._compact == true end
+function Window:SetSidebarCollapsed() end
+function Window:GetSidebarCollapsed() return false end
+function Window:ToggleSidebar() end
+
+local perfState = { Low = false, Smart = false, SmartConfig = {} }
+local function lastArg(first, second)
+	if first == AetherUI then return second end
+	return first
+end
+function AetherUI.SetLowPerformance(first, second) perfState.Low = lastArg(first, second) == true end
+function AetherUI.GetLowPerformance() return perfState.Low end
+function AetherUI.SetSmartPerformance(first, second) perfState.Smart = lastArg(first, second) == true end
+function AetherUI.GetSmartPerformance() return perfState.Smart end
+function AetherUI.SetSmartPerformanceConfig(first, second)
+	local cfg = lastArg(first, second)
+	if typeof(cfg) == "table" then perfState.SmartConfig = cfg end
+end
+function AetherUI.GetSmartPerformanceConfig() return perfState.SmartConfig end
+function AetherUI.GetSmartPerformanceStats() return {} end
+function AetherUI.GetPing()
+	local ok, value = pcall(function()
+		return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+	end)
+	return ok and tonumber(value) or 0
+end
+function AetherUI.GetUptime() return os.clock() - startClock end
+function AetherUI.GetPerformanceStats()
+	return { FPS = 0, Ping = AetherUI.GetPing(), Uptime = AetherUI.GetUptime() }
+end
+
+function Window:SetLowPerformance(v) AetherUI.SetLowPerformance(v) end
+function Window:GetLowPerformance() return perfState.Low end
+function Window:SetSmartPerformance(v) AetherUI.SetSmartPerformance(v) end
+function Window:GetSmartPerformance() return perfState.Smart end
+function Window:ToggleSmartPerformance() perfState.Smart = not perfState.Smart end
+function Window:SetSmartPerformanceConfig(c) AetherUI.SetSmartPerformanceConfig(c) end
+function Window:GetSmartPerformanceConfig() return perfState.SmartConfig end
+function Window:GetSmartPerformanceStats() return {} end
+function Window:GetPerformanceStats() return AetherUI.GetPerformanceStats() end
+
+-- Icones vetoriais por nome foram removidos (abas aceitam rbxassetid).
+AetherUI.Icons = {}
+function AetherUI.RegisterIcon() return nil end
+function AetherUI.CreateIcon() return nil end
+function AetherUI.GetIcons() return {} end
+
 AetherUI.Window = Window
 return AetherUI
 
@@ -1774,4 +1851,3 @@ return AetherUI
 	-- Os elementos de valor sao salvos sozinhos e restaurados na proxima execucao.
 	-- Para controlar a chave salva use Flag = "NomeUnico" no elemento.
 ]=]
-q
