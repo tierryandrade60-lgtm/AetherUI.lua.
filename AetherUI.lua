@@ -33,7 +33,7 @@ Tab.__index = Tab
 local Windows = {}
 
 local Theme = {
-	Accent = Color3.fromRGB(232, 62, 70),
+	Accent = Color3.fromRGB(196, 36, 44),
 	Base = Color3.fromRGB(8, 8, 10),
 	Font = Enum.Font.GothamMedium,
 	FontBold = Enum.Font.GothamBold,
@@ -382,7 +382,11 @@ function Tab:_next()
 end
 
 function Tab:_index(kind, name, instance, extra)
-	table.insert(self._items, { kind = kind, name = tostring(name), instance = instance, extra = extra or "" })
+	table.insert(self._items, { kind = kind, name = tostring(name), instance = instance, extra = extra or "", section = kind ~= "Secao" and self._section or nil })
+	if kind ~= "Secao" and self._section then
+		table.insert(self._section.members, instance)
+		if not self._section.open then instance.Visible = false end
+	end
 end
 
 local function hoverRow(button, row)
@@ -465,21 +469,39 @@ function Tab:AddSection(config)
 	if typeof(config) == "table" then text = pick(config.Text, config.Name) end
 	text = tostring(text or "Secao")
 	local win = self._window
-	local holder = create("Frame", {
-		Name = "Section", LayoutOrder = self:_next(), Size = UDim2.new(1, 0, 0, 26),
-		BackgroundTransparency = 1, Parent = self._scroll,
+	local holder = create("TextButton", {
+		Name = "Section", LayoutOrder = self:_next(), Size = UDim2.new(1, 0, 0, 28),
+		BackgroundColor3 = WHITE, BackgroundTransparency = 0.94, BorderSizePixel = 0,
+		AutoButtonColor = false, Text = "", ClipsDescendants = true, Parent = self._scroll,
 	})
+	stroke(holder, WHITE, 0.95)
 	local bar = create("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 2), Size = UDim2.fromOffset(2, 11),
+		AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(2, 12),
 		BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = holder,
 	})
 	table.insert(win._painters, function() bar.BackgroundColor3 = Theme.Accent end)
 	local label = create("TextLabel", {
-		Position = UDim2.fromOffset(10, 2), Size = UDim2.new(1, -10, 1, 0), BackgroundTransparency = 1,
-		Text = string.upper(text), TextColor3 = WHITE, TextTransparency = 0.4, Font = Theme.FontBold,
-		TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Parent = holder,
+		Position = UDim2.fromOffset(18, 0), Size = UDim2.new(1, -44, 1, 0), BackgroundTransparency = 1,
+		Text = string.upper(text), TextColor3 = WHITE, TextTransparency = 0.2, Font = Theme.FontBold,
+		TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = holder,
 	})
+	local chevron = makeChevron(holder, UDim2.new(1, -16, 0.5, 0), 0.4)
+	chevron.Rotation = 180
+	hoverRow(holder, holder)
 	self:_index("Secao", text, holder)
+	local sec = { open = true, members = {} }
+	function sec.set(open, animate)
+		sec.open = open
+		for _, inst in ipairs(sec.members) do
+			if inst.Parent then inst.Visible = open end
+		end
+		set(chevron, { Rotation = open and 180 or 0 }, animate, 0.2)
+	end
+	self._section = sec
+	holder.MouseButton1Click:Connect(function()
+		if dragged() then return end
+		sec.set(not sec.open, true)
+	end)
 	local object = { Instance = holder }
 	function object:Set(value) label.Text = string.upper(tostring(value)) end
 	object.SetText = object.Set
@@ -1247,6 +1269,7 @@ end
 
 function Window:_goTo(item, tab)
 	self:SelectTab(tab)
+	if item.section and not item.section.open then item.section.set(true, false) end
 	task.spawn(function()
 		task.wait(0.08)
 		if self._destroyed or not item.instance.Parent then return end
@@ -1548,7 +1571,6 @@ function Window:ListConfigurations() return self:ListConfigs() end
 local function buildWindow(config)
 	if typeof(config) == "string" then config = { Name = config } end
 	config = normalize(config)
-	if typeof(config.Accent) == "Color3" then Theme.Accent = config.Accent end
 
 	local self = setmetatable({}, Window)
 	self.Flags = {}
