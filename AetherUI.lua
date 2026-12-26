@@ -19,10 +19,28 @@
 	  AetherUI.Notify, AetherUI.SetAccent, AetherUI.Flags
 ]]
 
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
-local Players = game:GetService("Players")
-local HttpService = game:GetService("HttpService")
+-- Referencias clonadas: comparar o servico guardado aqui com o do jogo nao bate.
+local function getService(name)
+	local service = game:GetService(name)
+	if typeof(cloneref) == "function" then
+		local ok, clone = pcall(cloneref, service)
+		if ok and clone then return clone end
+	end
+	return service
+end
+
+local TweenService = getService("TweenService")
+local UserInputService = getService("UserInputService")
+local Players = getService("Players")
+local HttpService = getService("HttpService")
+
+-- O jogo consegue ler o console (LogService): no executor os avisos ficam mudos.
+-- Para depurar: getgenv().AETHER_DEBUG = true antes de carregar.
+local warn = warn
+if typeof(getgenv) == "function" then
+	local ok, debugOn = pcall(function() return getgenv().AETHER_DEBUG end)
+	if not (ok and debugOn) then warn = function() end end
+end
 
 local AetherUI = { Version = "4.2.0", Flags = {}, NotificationsEnabled = true }
 
@@ -255,19 +273,54 @@ local function makeChevron(parent, position, transparency)
 	return holder, arms
 end
 
-local function resolveParent()
+-- Coloca a ScreenGui fora do PlayerGui sempre que o executor permitir.
+-- Ordem: gethui -> protect_gui + CoreGui -> RobloxGui -> CoreGui -> PlayerGui.
+-- Retorna true se ficou fora do PlayerGui.
+local function attachGui(gui)
+	local function try(parent)
+		return typeof(parent) == "Instance" and pcall(function() gui.Parent = parent end)
+	end
+
 	local ok, hidden = pcall(function() return gethui() end)
-	if ok and typeof(hidden) == "Instance" then return hidden end
+	if ok and try(hidden) then return true end
+
+	local okCore, coreGui = pcall(getService, "CoreGui")
+	if okCore and coreGui then
+		local protect = nil
+		if typeof(syn) == "table" and typeof(syn.protect_gui) == "function" then
+			protect = syn.protect_gui
+		elseif typeof(protectgui) == "function" then
+			protect = protectgui
+		end
+		if protect and pcall(protect, gui) and try(coreGui) then return true end
+
+		local okFind, robloxGui = pcall(function() return coreGui:FindFirstChild("RobloxGui") end)
+		if okFind and try(robloxGui) then return true end
+		if try(coreGui) then return true end
+	end
+
 	local player = Players.LocalPlayer
 	assert(player, "[AetherUI] use a partir de um LocalScript/executor.")
-	return player:WaitForChild("PlayerGui")
+	gui.Parent = player:WaitForChild("PlayerGui")
+	return false
+end
+
+-- ScreenGuis criadas por execucoes anteriores, para substituir sem depender do nome.
+local function guiRegistry()
+	if typeof(getgenv) ~= "function" then return nil end
+	local ok, registry = pcall(function()
+		local env = getgenv()
+		if typeof(env.__aetherGuis) ~= "table" then env.__aetherGuis = {} end
+		return env.__aetherGuis
+	end)
+	return ok and registry or nil
 end
 
 local function newGui(name, order)
-	return create("ScreenGui", {
-		Name = name, ResetOnSpawn = false, DisplayOrder = order,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = resolveParent(),
-	})
+	local gui = create("ScreenGui", { ResetOnSpawn = false, DisplayOrder = order, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+	gui.Name = HttpService:GenerateGUID(false)
+	if not attachGui(gui) then gui.Name = name end
+	return gui
 end
 
 ----------------------------------------------------------------
@@ -1761,7 +1814,7 @@ local function envFn(name)
 	return nil
 end
 
-local okVU, VirtualUser = pcall(function() return game:GetService("VirtualUser") end)
+local okVU, VirtualUser = pcall(getService, "VirtualUser")
 if not okVU then VirtualUser = nil end
 
 local AntiAFK = { Enabled = false, Conns = {}, Token = 0, LastInput = os.clock(), Pulses = 0 }
@@ -1875,8 +1928,8 @@ end
 -- Script recarregado depois de teleportar (reentrada do Anti-Kick e JOIN de servidor).
 -- O executor nao guarda o script sozinho: passe a fonte em CreateWindow({ ReloadScript = "..." })
 -- ou AetherUI.SetReloadScript("..."). Sem isso, a reentrada ocorre mas o script nao volta sozinho.
-local TeleportService = game:GetService("TeleportService")
-local GuiService = game:GetService("GuiService")
+local TeleportService = getService("TeleportService")
+local GuiService = getService("GuiService")
 
 local Reload = { Script = nil, Queued = false }
 function AetherUI.SetReloadScript(first, second)
@@ -1957,7 +2010,7 @@ local function connectRejoin()
 	end)
 	task.spawn(function()
 		local ok, overlay = pcall(function()
-			return game:GetService("CoreGui"):WaitForChild("RobloxPromptGui", 10):WaitForChild("promptOverlay", 10)
+			return getService("CoreGui"):WaitForChild("RobloxPromptGui", 10):WaitForChild("promptOverlay", 10)
 		end)
 		if ok and overlay and Rejoin.Token == token then
 			table.insert(Rejoin.Conns, overlay.ChildAdded:Connect(function(child)
@@ -2307,13 +2360,17 @@ local function buildWindow(config)
 	self._configFolder = savingTable.FolderName or config.ConfigFolder or self._name
 	self._configFile = savingTable.FileName or config.ConfigFile or "config"
 
-	local parent = resolveParent()
-	local previous = parent:FindFirstChild(self._name)
-	if previous and previous:IsA("ScreenGui") then previous:Destroy() end
-	local gui = create("ScreenGui", {
-		Name = self._name, ResetOnSpawn = false, DisplayOrder = 100,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = parent,
-	})
+	local registry = guiRegistry()
+	local previous = registry and registry[self._name]
+	if previous then pcall(function() previous:Destroy() end) end
+	local gui = newGui(self._name, 100)
+	-- Sem getgenv (LocalScript comum) o nome original ainda identifica a copia anterior.
+	if not registry and gui.Parent then
+		for _, child in ipairs(gui.Parent:GetChildren()) do
+			if child ~= gui and child.Name == self._name and child:IsA("ScreenGui") then child:Destroy() end
+		end
+	end
+	if registry then registry[self._name] = gui end
 	self._gui = gui
 
 	local view = self:_view()
@@ -2627,7 +2684,7 @@ function AetherUI.GetSmartPerformanceConfig() return perfState.SmartConfig end
 function AetherUI.GetSmartPerformanceStats() return {} end
 function AetherUI.GetPing()
 	local ok, value = pcall(function()
-		return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+		return getService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
 	end)
 	return ok and tonumber(value) or 0
 end
