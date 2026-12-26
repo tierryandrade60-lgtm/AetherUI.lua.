@@ -1814,8 +1814,14 @@ local function envFn(name)
 	return nil
 end
 
-local okVU, VirtualUser = pcall(getService, "VirtualUser")
-if not okVU then VirtualUser = nil end
+local VirtualUser = nil
+local function loadVirtualUser()
+	if not VirtualUser then
+		local ok, service = pcall(getService, "VirtualUser")
+		if ok then VirtualUser = service end
+	end
+	return VirtualUser
+end
 
 local AntiAFK = { Enabled = false, Conns = {}, Token = 0, LastInput = os.clock(), Pulses = 0 }
 
@@ -1840,7 +1846,7 @@ function AetherUI.SetAntiAFK(first, second)
 	if not on then return true end
 	local player = Players.LocalPlayer
 	if not player then return false, "LocalPlayer indisponivel" end
-	if not VirtualUser then return false, "VirtualUser indisponivel" end
+	if not loadVirtualUser() then return false, "VirtualUser indisponivel" end
 	AntiAFK.LastInput = os.clock()
 	table.insert(AntiAFK.Conns, player.Idled:Connect(function()
 		if AntiAFK.Enabled then afkPulse() end
@@ -1932,6 +1938,13 @@ local TeleportService = getService("TeleportService")
 local GuiService = getService("GuiService")
 
 local Reload = { Script = nil, Queued = false }
+-- O AetherBoot.lua deixa aqui o codigo de recarga; ReloadScript/SetReloadScript substituem.
+if typeof(getgenv) == "function" then
+	pcall(function()
+		local code = getgenv().__aetherReload
+		if typeof(code) == "string" and code ~= "" then Reload.Script = code end
+	end)
+end
 function AetherUI.SetReloadScript(first, second)
 	if first == AetherUI then first = second end
 	Reload.Script = (typeof(first) == "string" and first ~= "") and first or nil
@@ -1940,10 +1953,27 @@ end
 
 local function queueReload()
 	if not Reload.Script or Reload.Queued then return end
-	local q = envFn("queue_on_teleport")
+	-- Uma fila por servidor, mesmo que a biblioteca tenha sido carregada mais de uma vez.
+	local env = nil
+	if typeof(getgenv) == "function" then
+		local ok, res = pcall(getgenv)
+		if ok and typeof(res) == "table" then env = res end
+	end
+	if env and env.__aetherQueued then return end
+	local q = envFn("queue_on_teleport") or envFn("queueonteleport")
 	if not q and typeof(syn) == "table" and typeof(syn.queue_on_teleport) == "function" then q = syn.queue_on_teleport end
-	if q and pcall(q, Reload.Script) then Reload.Queued = true end
+	if q and pcall(q, Reload.Script) then
+		Reload.Queued = true
+		if env then env.__aetherQueued = true end
+	end
 end
+
+-- Qualquer teleporte (inclusive o feito pelo proprio jogo) agenda a recarga.
+pcall(function()
+	Players.LocalPlayer.OnTeleport:Connect(function(state)
+		if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then queueReload() end
+	end)
+end)
 
 local Hop = { Busy = false, SuppressUntil = 0 }
 
@@ -2277,12 +2307,12 @@ function Window:_buildSettings()
 	end
 	local afk = tab:AddToggle({
 		Name = "Anti-AFK", Description = "Evita o kick por inatividade; n\u{E3}o reentra",
-		Default = true, Flag = "Aether_AntiAFK", Callback = applyAFK,
+		Default = false, Flag = "Aether_AntiAFK2", Callback = applyAFK,
 	})
 	applyAFK(afk:Get())
 	local antiKick = tab:AddToggle({
 		Name = "Anti-Kick", Description = "Bloqueia kick; reentra se for kickado",
-		Default = true, Flag = "Aether_AntiKick", Callback = applyKick,
+		Default = false, Flag = "Aether_AntiKick2", Callback = applyKick,
 	})
 	applyKick(antiKick:Get())
 
